@@ -8,7 +8,7 @@ import { spring } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 const NAV = [
-  { href: "/projects/bookshop", label: "Bảng điều phối", match: (p: string) => p.startsWith("/projects/") && !p.startsWith("/projects/new") },
+  { href: "/projects/bookshop", label: "Bảng điều phối", match: (p: string) => p.startsWith("/projects/") && p !== "/projects/new" },
   { href: "/projects/new", label: "Tạo dự án", match: (p: string) => p === "/projects/new" },
   { href: "/settings", label: "Cấu hình", match: (p: string) => p.startsWith("/settings") },
 ];
@@ -19,7 +19,7 @@ function NavLink({ href, active, children }: { href: string; active: boolean; ch
       href={href}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative flex min-h-10 items-center rounded-[10px] px-3 text-[15px] transition-transform active:scale-[0.97] motion-reduce:active:scale-100",
+        "relative flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-[10px] px-3 text-[15px] transition-transform active:scale-[0.97] motion-reduce:active:scale-100",
         active ? "font-semibold text-white" : "text-ink hover:bg-black/5",
       )}
     >
@@ -30,36 +30,43 @@ function NavLink({ href, active, children }: { href: string; active: boolean; ch
   );
 }
 
+/** Sidebar on large screens; a compact sticky bar with a scrollable row on phones and tablets. */
 export function AppSidebar() {
   const path = usePathname();
   const projectId = path.match(/^\/projects\/([^/]+)/)?.[1];
 
   return (
-    <nav aria-label="Điều hướng" className="material flex flex-col gap-0.5 border-hair p-4 lg:sticky lg:top-0 lg:h-screen lg:border-r">
-      <p className="title text-[19px] font-bold">Agent Team</p>
-      <p className="mb-3 text-[13px] text-ink-2">Chạy trên máy này, 4 CLI sẵn sàng</p>
-      {NAV.map((n) => (
-        <NavLink key={n.href} href={n.href} active={n.match(path)}>{n.label}</NavLink>
-      ))}
+    <nav aria-label="Điều hướng"
+      className="material sticky top-0 z-30 flex flex-col gap-2 border-b border-hair px-4 py-3 lg:h-screen lg:gap-0.5 lg:border-r lg:border-b-0 lg:p-4">
+      <div>
+        <p className="title text-[19px] font-bold">Agent Team</p>
+        <p className="hidden text-[13px] text-ink-2 lg:mb-3 lg:block">Chạy trên máy này, 4 CLI sẵn sàng</p>
+      </div>
 
-      <p className="mt-5 mb-1 px-3 text-[13px] font-semibold text-ink-2">Dự án</p>
-      {projects.map((p) => {
-        const done = p.tasks.filter((t) => t.status === "done").length;
-        const on = p.id === projectId;
-        return (
-          <Link
-            key={p.id}
-            href={`/projects/${p.id}`}
-            aria-current={on ? "true" : undefined}
-            className={cn("rounded-[10px] px-3 py-2 text-[15px] leading-snug transition-colors hover:bg-black/5", on && "bg-white/80 font-semibold shadow-sm")}
-          >
-            {p.name}
-            <span className="block text-[13px] font-normal text-ink-2">
-              {p.phase === "plan_review" ? "Chờ bạn duyệt plan" : `${done}/${p.tasks.length} task đã merge`}
-            </span>
-          </Link>
-        );
-      })}
+      <div className="-mx-4 flex gap-1 overflow-x-auto px-4 [scrollbar-width:none] lg:mx-0 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:px-0">
+        {NAV.map((n) => <NavLink key={n.href} href={n.href} active={n.match(path)}>{n.label}</NavLink>)}
+
+        <span aria-hidden className="mx-1 my-2 w-px shrink-0 bg-black/10 lg:hidden" />
+        <p className="mt-5 mb-1 hidden px-3 text-[13px] font-semibold text-ink-2 lg:block">Dự án</p>
+        {projects.map((p) => {
+          const done = p.tasks.filter((t) => t.status === "done").length;
+          const on = p.id === projectId;
+          return (
+            <Link
+              key={p.id}
+              href={`/projects/${p.id}`}
+              aria-current={on ? "true" : undefined}
+              className={cn("flex min-h-10 shrink-0 flex-col justify-center whitespace-nowrap rounded-[10px] px-3 text-[15px] leading-snug transition-colors hover:bg-black/5 lg:whitespace-normal lg:py-2",
+                on && "bg-white/80 font-semibold shadow-sm")}
+            >
+              {p.name}
+              <span className="hidden text-[13px] font-normal text-ink-2 lg:block">
+                {p.phase === "plan_review" ? "Chờ bạn duyệt plan" : `${done}/${p.tasks.length} task đã merge`}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
 
       <div className="mt-auto hidden border-t border-hair pt-4 text-[13px] leading-relaxed text-ink-2 lg:block">
         <p className="font-semibold text-ink">Hạ tầng</p>

@@ -62,9 +62,9 @@ export function TaskDetail({ project, task }: { project: Project; task: Task }) 
         )}
       </AnimatePresence>
 
-      <div className="elevated rounded-2xl bg-card px-5 py-4"><Trail status={task.status} times={times(task)} size="lg" /></div>
+      <div className="elevated overflow-x-auto rounded-2xl bg-card px-5 py-4"><div className="min-w-[560px]"><Trail status={task.status} times={times(task)} size="lg" /></div></div>
 
-      <dl className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-2.5">
+      <dl className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2.5">
         {[["Nhánh", task.branch ?? "chưa tạo"], ["Worktree", task.branch ? `C:\\agw\\${task.id}` : "chưa tạo"], ["Session", task.session ?? "chưa có"],
           ["Lần thử", `${task.attempts} / tối đa ${task.maxAttempts}`], ["Thời gian làm", task.runs.find((r) => r.kind === "work")?.took ?? "chưa chạy"], ["Commit", task.mergedSha ?? "e4b71d9"]].map(([k, v]) => (
           <div key={k} className="rounded-xl bg-card px-3 py-2.5 ring-1 ring-black/5">

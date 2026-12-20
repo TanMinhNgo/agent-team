@@ -10,6 +10,8 @@ import { spring } from "@/lib/motion";
 import { STATUS, SUMMARY_ORDER, TONE } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { TaskPanel } from "./task-panel";
+import { Sheet } from "@/components/sheet";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { TrackDiagram } from "./track-diagram";
 
 const TODO: Partial<Record<string, [string, string]>> = {
@@ -19,7 +21,10 @@ const TODO: Partial<Record<string, [string, string]>> = {
 };
 
 export function Board({ project, queues }: { project: Project; queues: Queue[] }) {
+  const wide = useMediaQuery("(min-width: 1280px)");
   const [selectedId, setSelectedId] = useState<string | null>(project.tasks.find((t) => t.status === "awaiting_approval")?.id ?? null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const select = (id: string) => { setSelectedId(id); setSheetOpen(true); };
   const selected = project.tasks.find((t) => t.id === selectedId);
   const counts = SUMMARY_ORDER.map((s) => ({ s, n: project.tasks.filter((t) => t.status === s).length })).filter((c) => c.n);
   const todo = project.tasks.filter((t) => TODO[t.status]);
@@ -53,9 +58,9 @@ export function Board({ project, queues }: { project: Project; queues: Queue[] }
           </ul>
         </section>
 
-        <section aria-label="Hàng đợi CLI" className="flex flex-wrap gap-2.5">
+        <section aria-label="Hàng đợi CLI" className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(136px,1fr))]">
           {queues.map((q) => (
-            <div key={q.cli} className={cn("flex min-w-32 flex-1 flex-col gap-1.5 rounded-xl bg-card px-3 py-2.5 ring-1", q.paused ? "ring-st-red" : "ring-black/5")}>
+            <div key={q.cli} className={cn("flex min-w-0 flex-col gap-1.5 rounded-xl bg-card px-3 py-2.5 ring-1", q.paused ? "ring-st-red" : "ring-black/5")}>
               <span className="flex justify-between gap-2 text-[15px]"><span className="font-semibold">{q.cli}</span><span className="text-ink-2">{q.busy.length}/{q.capacity}</span></span>
               <span className="flex gap-1">
                 {Array.from({ length: q.capacity }, (_, i) => (
@@ -78,7 +83,7 @@ export function Board({ project, queues }: { project: Project; queues: Queue[] }
           </div>
         )}
 
-        <TrackDiagram tasks={project.tasks} selectedId={selectedId} onSelect={setSelectedId} />
+        <TrackDiagram tasks={project.tasks} selectedId={selectedId} onSelect={select} />
 
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
           <section>
@@ -87,7 +92,7 @@ export function Board({ project, queues }: { project: Project; queues: Queue[] }
               <ul className="flex flex-col gap-1.5">
                 {todo.map((t) => (
                   <li key={t.id}>
-                    <button type="button" onClick={() => setSelectedId(t.id)}
+                    <button type="button" onClick={() => select(t.id)}
                       className="flex min-h-11 w-full items-start gap-2.5 rounded-xl bg-card px-3 py-2.5 text-left ring-1 ring-black/5 transition-[transform,box-shadow] hover:shadow-md active:scale-[0.98] motion-reduce:active:scale-100">
                       <Lamp status={t.status} className="mt-1" />
                       <span className="flex-1 leading-snug"><span className="font-semibold">{t.id} {t.title}</span><span className="block text-[14px] text-ink-2">{TODO[t.status]![0]}</span></span>
@@ -112,7 +117,13 @@ export function Board({ project, queues }: { project: Project; queues: Queue[] }
         </div>
       </main>
 
-      <aside aria-label="Chi tiết task" className="border-hair bg-card xl:sticky xl:top-0 xl:h-screen xl:overflow-y-auto xl:border-l">
+      {!wide && (
+        <Sheet open={sheetOpen && !!selected} onClose={() => setSheetOpen(false)} label={selected ? `${selected.id} ${selected.title}` : "Chi tiết task"}>
+          {selected && <TaskPanel task={selected} project={project} />}
+        </Sheet>
+      )}
+
+      <aside aria-label="Chi tiết task" className="hidden border-hair bg-card xl:sticky xl:top-0 xl:block xl:h-screen xl:overflow-y-auto xl:border-l">
         <AnimatePresence mode="wait" initial={false}>
           {selected ? (
             <motion.div key={selected.id} className="h-full" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }} transition={{ duration: 0.2, ease: "easeOut" }}>

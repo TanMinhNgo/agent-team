@@ -74,14 +74,14 @@ export function SettingsView() {
   const setRole = (role: string, patch: Partial<(typeof roleConfigs)[number]>) => { setRoles((rs) => rs.map((r) => (r.role === role ? { ...r, ...patch } : r))); touch(); };
   const merged = `# Rules (merged: global → role dev-be → project bookshop)\n\n## Global\n${rules.global}\n\n## Role: dev-be\n${rules.role}\n\n## Project\n${rules.project}`;
 
-  const section = "flex scroll-mt-6 flex-col gap-3.5";
+  const section = "flex scroll-mt-24 flex-col gap-3.5 lg:scroll-mt-6";
   const h2 = "title text-[24px] font-bold";
 
   return (
     <div className="flex flex-wrap items-start gap-8 p-6 lg:p-8">
-      <nav aria-label="Mục cấu hình" className="flex flex-col border-l-2 border-black/10 lg:sticky lg:top-8">
+      <nav aria-label="Mục cấu hình" className="-mx-6 flex w-[calc(100%+3rem)] gap-1 overflow-x-auto px-6 [scrollbar-width:none] lg:mx-0 lg:w-auto lg:flex-col lg:gap-0 lg:overflow-visible lg:border-l-2 lg:border-black/10 lg:px-0 lg:sticky lg:top-8">
         {[["#cli", "CLI"], ["#roles", "Vai trò và quyền"], ["#rules", "Rule 3 tầng"], ["#infra", "Hạ tầng"]].map(([h, l]) => (
-          <a key={h} href={h} className="px-3 py-2 text-[15px] hover:text-st-blue">{l}</a>
+          <a key={h} href={h} className="shrink-0 whitespace-nowrap rounded-full bg-secondary px-3 py-2 text-[15px] hover:text-st-blue lg:rounded-none lg:bg-transparent">{l}</a>
         ))}
       </nav>
 

@@ -32,7 +32,7 @@ function ChoiceCards<T extends string>({ name, items, value, onChange }: {
   items: { id: T; title: React.ReactNode; hint: React.ReactNode; disabled?: boolean }[];
 }) {
   return (
-    <div role="radiogroup" aria-label={name} className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2">
+    <div role="radiogroup" aria-label={name} className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2">
       {items.map((it) => {
         const on = it.id === value;
         return (
