@@ -1,26 +1,42 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/* Signal-box mimic panel: enamel plates, engraved ink, coloured lamps for task state. */
+@theme {
+  --color-enamel: #dce2da;
+  --color-enamel-deep: #c7cfc4;
+  --color-plate: #eef1ec;
+  --color-paper: #f6f8f4;
+  --color-ink: #1d2b36;
+  --color-ink-soft: #52606a;
+  --color-track: #7d8b81;
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
+  --color-lamp-off: #a3aea5;
+  --color-lamp-green: #2e9b5a;
+  --color-lamp-amber: #e0a01c;
+  --color-lamp-red: #c73a2c;
+  --color-lamp-blue: #2f6bd6;
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --font-sans: var(--font-barlow);
+  --font-label: var(--font-barlow-condensed);
+  --font-mono: var(--font-jetbrains);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-enamel);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-lamp-blue);
+  outline-offset: 2px;
+}
+
+@keyframes lamp-pulse {
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-lamp-amber) 25%, transparent); }
+}
+.lamp-live { animation: lamp-pulse 1.6s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lamp-live { animation: none; }
 }
