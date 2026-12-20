@@ -1,42 +1,113 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 
-/* Signal-box mimic panel: enamel plates, engraved ink, coloured lamps for task state. */
+@custom-variant dark (&:is(.dark *));
+
+/* Apple-like system: light grey ground, white cards, system font, accent blue, iOS status colours. */
 @theme {
-  --color-enamel: #dce2da;
-  --color-enamel-deep: #c7cfc4;
-  --color-plate: #eef1ec;
-  --color-paper: #f6f8f4;
-  --color-ink: #1d2b36;
-  --color-ink-soft: #52606a;
-  --color-track: #7d8b81;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-heading: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  --color-lamp-off: #a3aea5;
-  --color-lamp-green: #2e9b5a;
-  --color-lamp-amber: #e0a01c;
-  --color-lamp-red: #c73a2c;
-  --color-lamp-blue: #2f6bd6;
+  --color-ground: #f5f5f7;
+  --color-fill: #f2f2f7;
+  --color-ink: #1d1d1f;
+  --color-ink-2: #6e6e73;
+  --color-ink-3: #aeaeb2;
+  --color-hair: rgb(60 60 67 / 0.12);
+  --color-code: #1d1d1f;
 
-  --font-sans: var(--font-barlow);
-  --font-label: var(--font-barlow-condensed);
-  --font-mono: var(--font-jetbrains);
+  /* Lamp = the fill, *-ink = the same hue dark enough for text on white. */
+  --color-st-off: #c7c7cc;
+  --color-st-green: #34c759;
+  --color-st-green-ink: #248a3d;
+  --color-st-amber: #ff9f0a;
+  --color-st-amber-ink: #c93400;
+  --color-st-red: #ff3b30;
+  --color-st-red-ink: #d70015;
+  --color-st-blue: #0071e3;
 }
 
-body {
-  background: var(--color-enamel);
-  color: var(--color-ink);
-  font-family: var(--font-sans);
+@theme inline {
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-lamp-blue);
-  outline-offset: 2px;
+:root {
+  --background: #f5f5f7;
+  --foreground: #1d1d1f;
+  --card: #ffffff;
+  --card-foreground: #1d1d1f;
+  --popover: #ffffff;
+  --popover-foreground: #1d1d1f;
+  --primary: #0071e3;
+  --primary-foreground: #ffffff;
+  --secondary: rgb(118 118 128 / 0.12);
+  --secondary-foreground: #1d1d1f;
+  --muted: #f2f2f7;
+  --muted-foreground: #6e6e73;
+  --accent: rgb(118 118 128 / 0.12);
+  --accent-foreground: #1d1d1f;
+  --destructive: #ff3b30;
+  --border: rgb(60 60 67 / 0.12);
+  --input: rgb(60 60 67 / 0.18);
+  --ring: rgb(0 113 227 / 0.5);
+  --radius: 0.75rem;
 }
 
-@keyframes lamp-pulse {
-  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-lamp-amber) 25%, transparent); }
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html { @apply font-sans; -webkit-font-smoothing: antialiased; }
+  body { @apply bg-background text-foreground; }
+  button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-st-blue); outline-offset: 2px; }
 }
+
+@layer components {
+  /* Glass material for floating chrome: sidebar, sticky bars. */
+  .material {
+    background: rgb(236 236 240 / 0.72);
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+  }
+  .material-light {
+    background: rgb(255 255 255 / 0.78);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+  }
+  .elevated { box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 28px rgb(0 0 0 / 0.06); }
+  .display { letter-spacing: -0.022em; line-height: 1.1; }
+  .title { letter-spacing: -0.015em; line-height: 1.15; }
+}
+
+@keyframes lamp-pulse { 50% { box-shadow: 0 0 0 4px rgb(255 159 10 / 0.28); } }
 .lamp-live { animation: lamp-pulse 1.6s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
   .lamp-live { animation: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .material, .material-light { background: #ececf0; backdrop-filter: none; -webkit-backdrop-filter: none; }
 }

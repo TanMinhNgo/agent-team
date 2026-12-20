@@ -1,7 +1,7 @@
-export const COL_W = 206;
-export const ROW_H = 100;
-export const NODE_W = 176;
-export const NODE_H = 80;
+export const COL_W = 196;
+export const ROW_H = 112;
+export const NODE_W = 170;
+export const NODE_H = 96;
 
 type Node = { id: string; dependsOn: string[] };
 export type Placed = { id: string; col: number; row: number; x: number; y: number };

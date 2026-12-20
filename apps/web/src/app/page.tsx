@@ -1,6 +1,5 @@
-import { Board } from "@/components/board";
-import { projects, queues } from "@/lib/mock";
+import { redirect } from "next/navigation";
 
 export default function Home() {
-  return <Board projects={projects} queues={queues} />;
+  redirect("/projects/bookshop");
 }
