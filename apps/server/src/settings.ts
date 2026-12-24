@@ -87,18 +87,18 @@ export class SettingsService {
 
   async status(): Promise<StatusView> {
     const [counts, redis, concurrency] = await Promise.all([
-      this.db.select({ cli: runs.cli, status: runs.status, total: count() }).from(runs)
-        .where(inArray(runs.status, ["queued", "running", "paused"])).groupBy(runs.cli, runs.status)
+      this.db.select({ cli: runs.cli, kind: runs.kind, status: runs.status, total: count() }).from(runs)
+        .where(inArray(runs.status, ["queued", "running", "paused"])).groupBy(runs.cli, runs.kind, runs.status)
         .catch(() => null),
       this.redisHealth(), this.concurrency(),
     ]);
-    const queues: StatusView["queues"] = CliKind.options.map(cli => ({
-      cli, capacity: concurrency[cli],
-      running: counts?.find(row => row.cli === cli && row.status === "running")?.total ?? 0,
-      waiting: counts?.find(row => row.cli === cli && row.status === "queued")?.total ?? 0,
-      paused: counts?.find(row => row.cli === cli && row.status === "paused")?.total ?? 0,
-    }));
-    queues.push({ cli: "verify", capacity: 2, running: 0, waiting: 0, paused: 0 });
+    const queues: StatusView["queues"] = [...CliKind.options, "verify" as const].map(cli => {
+      const matching = counts?.filter(row => cli === "verify" ? row.kind === "verify" : row.kind !== "verify" && row.cli === cli) ?? [];
+      const total = (status: "running" | "queued" | "paused") =>
+        matching.filter(row => row.status === status).reduce((sum, row) => sum + row.total, 0);
+      return { cli, capacity: cli === "verify" ? 2 : concurrency[cli], running: total("running"),
+        waiting: total("queued"), paused: total("paused") };
+    });
     return { postgres: counts ? "up" : "down", redis, queues };
   }
 }

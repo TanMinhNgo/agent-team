@@ -38,6 +38,7 @@ export const tasks = pgTable("tasks", {
   reviewer: cliKind("reviewer").notNull().default("claude"),
   note: text("note"),
   branch: text("branch"),
+  candidateSha: text("candidate_sha"),
   mergedSha: text("merged_sha"),
   evidence: jsonb("evidence").$type<TaskEvidence>(),
   acceptanceCriteria: text("acceptance_criteria").array().notNull(),
@@ -66,19 +67,26 @@ export const taskDeps = pgTable("task_deps", {
 
 export const runs = pgTable("runs", {
   id: id(),
-  taskId: uuid("task_id").notNull().references(() => tasks.id),
+  taskId: uuid("task_id").references(() => tasks.id),
+  projectId: uuid("project_id").references(() => projects.id),
   cli: cliKind("cli").notNull(),
   sessionId: text("session_id"),
-  kind: text("kind", { enum: ["work", "review"] }).notNull().default("work"),
+  kind: text("kind", { enum: ["work", "review", "verify", "lead"] }).notNull().default("work"),
   attempt: integer("attempt").notNull().default(1),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  resumeAt: timestamp("resume_at", { withTimezone: true }),
   pid: integer("pid"),
   status: runStatus("status").notNull().default("queued"),
   exitCode: integer("exit_code"),
   logPath: text("log_path"),
   errorKind: text("error_kind"),
   createdAt: createdAt(),
-});
+}, r => [
+  check("valid_run_scope", sql`(${r.kind} = 'lead' AND ${r.taskId} IS NULL AND ${r.projectId} IS NOT NULL)
+    OR (${r.kind} <> 'lead' AND ${r.taskId} IS NOT NULL)`),
+  index("runs_execution_status_idx").on(r.status, r.projectId),
+]);
 
 export const events = pgTable("events", {
   id: id(),

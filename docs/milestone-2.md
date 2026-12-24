@@ -66,3 +66,10 @@ Path parameters use `ProjectParams`, `TaskParams` or `RuleParams` as appropriate
 ### Local verification
 
 Run `npm run infra:up`, `npm run db:migrate`, `npm run db:seed` and `npm run dev:server` from the repository root. The seed adds two sample projects once in the local development database. Use `npm test` for unit tests and `npm run test:integration` for REST, SSE and Postgres checks. Integration creates and migrates `agent_team_test` on the local Postgres instance configured in `.env`.
+
+## Phase B execution
+
+- Run `npm test`, `npm run typecheck` and `npm run test:integration` from the repo root. Integration uses fake CLI executables, temporary repositories, ephemeral HTTP ports and a unique Redis prefix. Apply the Phase B migration to the database selected for a manual test before starting `npm run dev:server`.
+- Set `AGENT_WORKTREE_ROOT` to an absolute path to override the worktree location. The default is `C:\agw` on Windows. For an isolated run, set `AGENT_BULLMQ_PREFIX` to a value other than the default `agent-team`. Each CLI can be selected by its absolute `<CLI>_CLI_PATH` override. Raw output streams are saved under `logs/`.
+- `TaskView.verifierRun` is optional. Its run ID can be passed to the existing stop endpoint while the verifier is queued or running. The existing `runs` array keeps the work and review entries.
+- The adapter rejects roles whose rules the selected CLI cannot enforce. Codex disables shell tools and can review the supplied diff. Cursor and Antigravity currently accept read-only discovery rules. For the first real end-to-end check, use Claude for Lead and work, and Codex for review. Confirm CLI sign-in, permission handling, session resume, Antigravity PTY behavior and Windows worktree cleanup with the installed binaries.

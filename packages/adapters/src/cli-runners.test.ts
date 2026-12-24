@@ -1,5 +1,8 @@
-import { expect, it } from "vitest";
-import { childEnvironment, cliArgs } from "./cli-runners.js";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { agentRunners, childEnvironment, cliArgs } from "./cli-runners.js";
 import { permissionArgs, UnsupportedPermissions } from "./permissions.js";
 
 it("passes an explicit environment allowlist to child processes", () => {
@@ -34,3 +37,27 @@ it("uses stdin and keeps session identifiers out of option parsing", () => {
   expect(cliArgs("agy", request).slice(-2)).toEqual(["--conversation", "session-a"]);
   expect(() => cliArgs("codex", { ...request, sessionId: "--last" })).toThrow();
 });
+
+it.runIf(process.platform === "win32")("falls back to a PTY when fake Antigravity requires a terminal", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agent-team-pty-"));
+  try {
+    const file = join(dir, "agent.mjs");
+    await writeFile(file, `
+      import { existsSync } from 'node:fs';
+      import { join } from 'node:path';
+      if (!process.stdout.isTTY) process.exit(0);
+      const configured = existsSync(join(process.env.HOME, '.gemini', 'config', 'mcp_config.json'));
+      console.log(JSON.stringify({ event: 'result', result: {
+        status: configured ? 'SUCCESS' : 'ERROR', response: 'PTY was used',
+      } }));
+    `);
+    vi.stubEnv("AGY_CLI_PATH", file);
+    const stream = agentRunners.agy.run({ cwd: dir, prompt: "Inspect", readOnly: true,
+      allowedTools: ["Read", "Grep", "Glob"], timeoutMs: 10_000 });
+    expect(await stream.next()).toMatchObject({ done: false, value: { type: "result", payload: { response: "PTY was used" } } });
+    expect(await stream.next()).toMatchObject({ done: true, value: { exitCode: 0, errorKind: undefined } });
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}, 20_000);

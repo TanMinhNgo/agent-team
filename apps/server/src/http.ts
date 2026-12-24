@@ -15,8 +15,8 @@ export class ApiError extends Error {
 export function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input);
   if (result.success) return result.data;
-  throw new ApiError(400, "VALIDATION_ERROR", "Invalid request", result.error.issues.map(issue => ({
-    path: issue.path.map(part => typeof part === "symbol" ? String(part) : part), message: issue.message,
+  throw new ApiError(400, "VALIDATION_ERROR", "Yêu cầu không hợp lệ.", result.error.issues.map(issue => ({
+    path: issue.path.map(part => typeof part === "symbol" ? String(part) : part), message: "Giá trị không hợp lệ (" + issue.code + ").",
   })));
 }
 
@@ -32,13 +32,13 @@ function send(response: Response, status: number, code: ApiErrorCode, message: s
 export function respondError(error: unknown, response: Response) {
   if (error instanceof ApiError) return send(response, error.status, error.code, error.message, error.issues);
   if (error instanceof HttpException && error.getStatus() === 404) {
-    return send(response, 404, "NOT_FOUND", "Route not found");
+    return send(response, 404, "NOT_FOUND", "Không tìm thấy đường dẫn API.");
   }
   if (error instanceof HttpException && error.getStatus() === 400) {
-    return send(response, 400, "VALIDATION_ERROR", "Malformed HTTP request");
+    return send(response, 400, "VALIDATION_ERROR", "Yêu cầu HTTP không hợp lệ.");
   }
   console.error("Unhandled API error", error);
-  return send(response, 500, "INTERNAL_ERROR", "Internal server error");
+  return send(response, 500, "INTERNAL_ERROR", "Máy chủ gặp lỗi khi xử lý yêu cầu.");
 }
 
 @Catch()
@@ -53,11 +53,11 @@ export function localRequests(origin: string): RequestHandler {
     const port = req.socket.localPort;
     const hosts = ["localhost", "127.0.0.1"].map(host => port === 80 ? host : `${host}:${port}`);
     if (!hosts.includes(req.headers.host?.toLowerCase() ?? "")) {
-      return send(res, 403, "BAD_HOST", "Host must match the loopback API address");
+      return send(res, 403, "BAD_HOST", "Địa chỉ Host phải trùng với địa chỉ API cục bộ.");
     }
     const safe = req.method === "GET" || req.method === "HEAD";
     if ((!safe || req.headers.origin !== undefined) && req.headers.origin !== origin) {
-      return send(res, 403, "BAD_ORIGIN", "Origin is not allowed");
+      return send(res, 403, "BAD_ORIGIN", "Nguồn gửi yêu cầu không được phép.");
     }
     next();
   };

@@ -15,6 +15,7 @@ export function terminalOutcome(line: string): "success" | "failure" | undefined
   let record;
   try { record = asRecord(JSON.parse(line)); } catch { return undefined; }
   if (!record) return undefined;
+  if (record.type === "rate_limit_event" && isQuotaRejection(record)) return "failure";
   if (record.type === "turn.completed") return "success";
   if (record.type === "turn.failed") return "failure";
   if (record.type !== "result" && record.event !== "result") return undefined;
@@ -63,8 +64,7 @@ function parseRecord(record: Record<string, unknown> | undefined, line: string):
         (record.type === "tool_call" && /"rejected"\s*:\s*\{/.test(line))) {
       return { type: "rejected", reason: line };
     }
-    const rateLimit = asRecord(record.rate_limit_info);
-    if (record.type === "rate_limit_event" && rateLimit?.status === "rejected" && rateLimit.overageStatus !== "allowed") {
+    if (record.type === "rate_limit_event" && isQuotaRejection(record)) {
       return { type: "error", message: "Quota exhausted" };
     }
     if (record.type === "error") return { type: "error", message: typeof record.message === "string" && record.message.trim() ? record.message : line };
@@ -86,7 +86,7 @@ function parseRecord(record: Record<string, unknown> | undefined, line: string):
       const name = record.name ?? asRecord(record.tool_call)?.name;
       if (typeof name === "string" && name.trim()) return AgentEvent.parse({ type: "tool", name, payload: record });
     }
-    if (record.type === "turn.completed" || (record.type === "result" && record.is_error === false) ||
+    if (record.type === "turn.completed" || (record.type === "result" && (record.is_error === false || record.subtype === "success")) ||
         (record.event === "result" && result?.status === "SUCCESS")) {
       return AgentEvent.parse({ type: "result", payload: result ?? record });
     }
@@ -97,6 +97,11 @@ function parseRecord(record: Record<string, unknown> | undefined, line: string):
   }
   // Preserve unrecognized vendor records until a dedicated adapter handles them.
   return { type: "raw", line };
+}
+
+function isQuotaRejection(record: Record<string, unknown>) {
+  const rateLimit = asRecord(record.rate_limit_info);
+  return rateLimit?.status === "rejected" && rateLimit.overageStatus !== "allowed";
 }
 
 export class StreamParser {

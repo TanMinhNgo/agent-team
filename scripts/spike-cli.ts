@@ -1,11 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { stripVTControlCharacters } from "node:util";
-import { parseLine, terminalOutcome } from "../packages/adapters/src/stream-parser.js";
-import { TERMINAL_GRACE_MS, killProcessTree, runCliProcess } from "../packages/adapters/src/process-runner.js";
+import { parseLine } from "../packages/adapters/src/stream-parser.js";
+import { runCliProcess, runCliPty } from "../packages/adapters/src/process-runner.js";
 
 const fixtures = resolve(process.env.SPIKE_FIXTURES_DIR || "logs/spike-fixtures");
 mkdirSync(fixtures, { recursive: true });
@@ -82,44 +80,6 @@ function inspect(stdout: string) {
   return { json, rejected, failed, session, detail };
 }
 
-// Only load the optional adapter dependency when both ordinary pipes are silent.
-async function retryWithPty(file: string, args: string[], cwd: string, input: string, env: NodeJS.ProcessEnv) {
-  const requireAdapter = createRequire(new URL("../packages/adapters/package.json", import.meta.url));
-  const pty = requireAdapter("@lydell/node-pty");
-  return new Promise<{
-    output: string;
-    status: number | null;
-    outcome: ReturnType<typeof terminalOutcome>;
-  }>((resolve, reject) => {
-    const child = pty.spawn(file, args, { cwd, env, cols: 240, rows: 40 });
-    let output = "";
-    let partial = "";
-    let outcome: ReturnType<typeof terminalOutcome>;
-    function stop() {
-      if (!killProcessTree(child.pid)) child.kill();
-      if (outcome) resolve({ output, status: null, outcome });
-      else reject(Error("PTY timeout"));
-    }
-    let timer = setTimeout(stop, 120000);
-    child.onData((chunk: string) => {
-      output += chunk;
-      if (outcome) return;
-      const lines = (partial + chunk).split("\n");
-      partial = lines.pop()!;
-      outcome = lines.map(line => terminalOutcome(stripVTControlCharacters(line))).find(Boolean);
-      if (outcome) {
-        clearTimeout(timer);
-        timer = setTimeout(stop, TERMINAL_GRACE_MS);
-      }
-    });
-    child.onExit(({ exitCode }: { exitCode: number }) => {
-      clearTimeout(timer);
-      resolve({ output, status: exitCode, outcome: outcome ?? terminalOutcome(stripVTControlCharacters(partial)) });
-    });
-    child.write(input + "\r\x1a\r");
-  });
-}
-
 function verify(cwd: string) {
   if (!["sum.js","sum.test.js"].every(name => existsSync(join(cwd, name)))) return false;
   const check = "import {sum} from './sum.js'; if(sum(2,3)!==5 || sum(-4,1)!==-3) process.exit(1)";
@@ -173,9 +133,9 @@ for (const cli of clis) {
     let output = stdout.toString();
     let outcome = result.outcome;
     if (!result.timedOut && !result.error && !stdout.length && !stderr.length) {
-      const retry = await retryWithPty(file, args, cwd, input, runEnv);
-      save(cli, "pty.txt", retry.output);
-      output = retry.output;
+      const retry = await runCliPty(file, args, { cwd, input, env: runEnv, timeoutMs: 120000 });
+      save(cli, "pty.txt", retry.stdout);
+      output = retry.stdout.toString();
       status = retry.status;
       outcome = retry.outcome;
     }

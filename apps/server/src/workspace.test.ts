@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { git, Workspace } from "./workspace.js";
 
 let dir: string;
-afterEach(async () => { if (dir) await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 3 }); });
 
 async function repository() {
   dir = await mkdtemp(join(tmpdir(), "agent-team-workspace-"));
@@ -37,7 +37,7 @@ it("preserves repo rules and commits only task changes", async () => {
   expect(await readFile(join(repo.repoPath, "AGENTS.md"), "utf8")).toMatch(/^Project instructions\r?\n$/);
   await workspace.remove(repo, task);
   expect(await git(repo.repoPath, "worktree", "list")).not.toContain(task.id);
-});
+}, 20_000);
 
 it("refuses a dirty base and a conflicting merge while preserving both branches", async () => {
   const { repo, workspace, task, path } = await repository();
@@ -53,7 +53,7 @@ it("refuses a dirty base and a conflicting merge while preserving both branches"
   expect(await git(repo.repoPath, "rev-parse", "HEAD")).toBe(base);
   expect(await workspace.head(task)).toBe(head);
   expect(await git(path, "status", "--porcelain")).toBe("");
-});
+}, 20_000);
 
 it("re-verifies the task against a newer base before updating it", async () => {
   const { repo, workspace, task, path } = await repository();
@@ -66,4 +66,17 @@ it("re-verifies the task against a newer base before updating it", async () => {
   expect(verify).toHaveBeenCalledOnce();
   expect(merged).not.toBe(head);
   expect((await git(repo.repoPath, "rev-parse", "HEAD")).trim()).toBe(merged);
-});
+}, 20_000);
+
+it("preserves an ignored user file that would be overwritten by the merge", async () => {
+  const { repo, workspace, task, path } = await repository();
+  const start = await workspace.head(task);
+  await writeFile(join(path, "local.txt"), "Task edit\n");
+  const head = await workspace.commit(task, start);
+  await writeFile(join(repo.repoPath, ".gitignore"), "local.txt\n");
+  await git(repo.repoPath, "add", ".gitignore");
+  await git(repo.repoPath, "commit", "-m", "test: ignore user file");
+  await writeFile(join(repo.repoPath, "local.txt"), "User file\n");
+  await expect(workspace.merge(repo, task, head, async () => true)).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await readFile(join(repo.repoPath, "local.txt"), "utf8")).toBe("User file\n");
+}, 20_000);

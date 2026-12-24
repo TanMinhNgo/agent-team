@@ -8,10 +8,10 @@ export async function repoPath({ repoPath: input, repoMode, baseBranch }: Create
       baseBranch.includes("@{") || /[\s~^:?*[\\\x00-\x1f\x7f]/.test(baseBranch) ||
       baseBranch.split("/").some(part => !part || part.startsWith(".") || part.endsWith(".lock")) ||
       baseBranch.endsWith(".")) {
-    throw new ApiError(400, "VALIDATION_ERROR", "Invalid base branch");
+    throw new ApiError(400, "VALIDATION_ERROR", "Tên nhánh gốc không hợp lệ.");
   }
   const invalid = () => new ApiError(400, "INVALID_REPO_PATH",
-    "Use an absolute local Git repository path or an empty new directory with an existing parent");
+    "Hãy dùng đường dẫn tuyệt đối đến kho Git cục bộ hoặc đến thư mục mới, trống, có thư mục cha tồn tại.");
   const isLocal = (path: string) => process.platform !== "win32" || /^[a-z]:[/\\][^:]*$/i.test(path);
   if (!isAbsolute(input) || /[\x00-\x1f]/.test(input) ||
       !isLocal(input)) throw invalid();

@@ -10,6 +10,7 @@ const exec = promisify(execFile);
 const ruleFiles = ["CLAUDE.md", "AGENTS.md", "GEMINI.md"];
 const excluded = [...ruleFiles, ".agent-tasks", ".env", ".env.local"]
   .map(path => ":(top,exclude,icase)" + path);
+excluded.push(":(exclude,glob,icase)**/node_modules/**");
 const conflict = (message: string) => new ApiError(409, "CONFLICT", message);
 
 type Repo = { repoPath: string; baseBranch: string; repoMode: "existing" | "new" };
@@ -21,7 +22,8 @@ export async function git(cwd: string, ...args: string[]) {
   const file = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute).map(dir => join(dir, bin)).find(existsSync);
   if (!file) throw Error("Git executable not found on PATH");
   const { stdout } = await exec(file, ["-c", "core.hooksPath=" + (process.platform === "win32" ? "NUL" : "/dev/null"),
-    "-c", "core.fsmonitor=false", "-c", "user.name=Agent Team", "-c", "user.email=agent-team@localhost", ...args],
+    "-c", "core.fsmonitor=false", "-c", "merge.autostash=false",
+    "-c", "user.name=Agent Team", "-c", "user.email=agent-team@localhost", ...args],
   { cwd, env: { ...childEnvironment(), GIT_TERMINAL_PROMPT: "0" }, windowsHide: true, timeout: 60_000,
     maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
   return stdout;
@@ -88,7 +90,7 @@ export class Workspace {
     return { path, branch };
   }
 
-  async briefing(task: Task, brief: string) {
+  async handoff(task: Task, name: "brief.md" | "result.json" | "review.md", content: string) {
     let dir = this.path(task);
     for (const part of [".agent-tasks", task.id]) {
       dir = join(dir, part);
@@ -96,10 +98,14 @@ export class Workspace {
       if (info && !info.isDirectory()) throw conflict("Đường dẫn bàn giao trong worktree không hợp lệ.");
       if (!info) await mkdir(dir);
     }
-    const file = join(dir, "brief.md");
+    const file = join(dir, name);
     const info = await entry(file);
     if (info && (!info.isFile() || info.nlink !== 1)) throw conflict("Tệp bàn giao trong worktree không hợp lệ.");
-    await writeFile(file, brief, "utf8");
+    await writeFile(file, content, "utf8");
+  }
+
+  async briefing(task: Task, brief: string) {
+    await this.handoff(task, "brief.md", brief);
   }
 
   async rules(task: Task, layers: Layers) {
@@ -143,8 +149,8 @@ export class Workspace {
   async merge(repo: Repo, task: Task, verifiedHead: string, verify: () => Promise<boolean>) {
     const cwd = this.path(task);
     const branch = base(repo);
-    const checkedOut = (await git(repo.repoPath, "worktree", "list", "--porcelain")).split(/\r?\n\r?\n/)
-      .map(block => block.split(/\r?\n/)).find(lines => lines.includes("branch " + branch))?.[0]?.slice("worktree ".length);
+    const checkedOut = (await git(repo.repoPath, "worktree", "list", "--porcelain", "-z")).split("\0\0")
+      .map(block => block.split("\0")).find(lines => lines.includes("branch " + branch))?.[0]?.slice("worktree ".length);
     const assertClean = async () => {
       if (checkedOut && (await git(checkedOut, "status", "--porcelain")).trim()) {
         throw conflict("Nhánh gốc có thay đổi chưa commit. Hãy lưu các thay đổi rồi phê duyệt lại.");
@@ -156,18 +162,32 @@ export class Workspace {
     // The base may already contain this task after a process crash between Git and PostgreSQL.
     if (start === head && head === verifiedHead) return head;
     if (head !== verifiedHead) throw conflict("Worktree đã thay đổi sau lần duyệt. Hãy yêu cầu kiểm tra lại.");
+    const reserved = [".agent-tasks", ".env", ".env.local", ...ruleFiles].map(name => ":(icase)" + name);
+    if ((await git(cwd, "log", "--format=%H", "--full-history", start + ".." + head, "--", ...reserved)).trim()) {
+      throw conflict("Lịch sử tác vụ chứa tệp hướng dẫn, bàn giao hoặc cấu hình cục bộ. Hãy kiểm tra worktree.");
+    }
     if ((await git(cwd, "status", "--porcelain", "--untracked-files=no")).trim()) {
       throw conflict("Worktree có thay đổi chưa commit. Hãy yêu cầu kiểm tra lại.");
     }
     const ancestor = (await git(cwd, "merge-base", start, head)).trim();
     if (ancestor !== start) {
       try {
-        await git(cwd, "merge", "--no-edit", start);
+        await git(cwd, "merge", "--no-commit", "--no-ff", "--no-overwrite-ignore", start);
       } catch {
         await git(cwd, "merge", "--abort").catch(() => {});
         throw conflict("Xung đột với nhánh gốc. Hãy yêu cầu sửa tác vụ trước khi phê duyệt lại.");
       }
-      if (!await verify()) throw conflict("Kiểm tra lại sau khi cập nhật nhánh gốc thất bại. Hãy yêu cầu sửa tác vụ.");
+      try {
+        const tree = await git(cwd, "write-tree");
+        if (!await verify() || (await git(cwd, "diff", "--name-only")).trim() ||
+          await git(cwd, "write-tree") !== tree || await this.head(task) !== head) {
+          throw conflict("Kiểm tra lại sau khi cập nhật nhánh gốc thất bại. Hãy yêu cầu sửa tác vụ.");
+        }
+        await git(cwd, "commit", "--no-edit");
+      } catch (error) {
+        await git(cwd, "merge", "--abort").catch(() => {});
+        throw error;
+      }
     }
     const merged = await this.head(task);
     await assertClean();
@@ -177,7 +197,7 @@ export class Workspace {
     try {
       if (checkedOut) {
         if ((await git(checkedOut, "symbolic-ref", "HEAD")).trim() !== branch) throw Error("Base branch changed checkout");
-        await git(checkedOut, "merge", "--ff-only", merged);
+        await git(checkedOut, "merge", "--ff-only", "--no-overwrite-ignore", merged);
       } else {
         await git(repo.repoPath, "update-ref", branch, merged, start);
       }
@@ -189,7 +209,13 @@ export class Workspace {
 
   async remove(repo: Repo, task: Task) {
     const cwd = this.path(task);
-    await rm(join(cwd, ".agent-tasks", task.id, "brief.md"), { force: true });
+    const root = join(cwd, ".agent-tasks");
+    const dir = join(root, task.id);
+    if ((await entry(root))?.isDirectory() && (await entry(dir))?.isDirectory()) {
+      for (const name of ["brief.md", "review.md", "result.json"]) {
+        await rm(join(dir, name), { force: true });
+      }
+    }
     await git(repo.repoPath, "worktree", "remove", cwd);
   }
 }

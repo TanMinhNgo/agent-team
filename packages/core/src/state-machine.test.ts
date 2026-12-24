@@ -22,6 +22,13 @@ it("resumes the same phase and attempt after quota exhaustion", () => {
   expect(run("start", "pause", "resume")).toEqual(run("start"));
   expect(run("start", "submitted", "verified", "pause", "resume")).toEqual(run("start", "submitted", "verified"));
 });
+
+it("recovers interrupted work without exhausting an attempt and restarts later phases in place", () => {
+  expect(run("start", "recover")).toEqual(ready);
+  expect(run("start", "submitted", "recover")).toEqual(run("start", "submitted"));
+  expect(run("start", "submitted", "verified", "recover")).toEqual(run("start", "submitted", "verified"));
+  expect(() => transition(ready, "recover")).toThrow();
+});
 it.each(["draft","blocked","running","verifying","reviewing","awaiting_approval","paused","done","failed"] as const)(
   "rejects start from %s", status => expect(() => transition({ ...ready, status }, "start")).toThrow()
 );

@@ -1,0 +1,257 @@
+import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ApiErrorResponse, ProjectDetail, ProjectSummary, TaskView } from "@agent-team/shared";
+import { killProcessTree, processIdentity } from "@agent-team/adapters";
+import { eq, inArray } from "drizzle-orm";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import pg from "pg";
+import { createClient } from "redis";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { createApp } from "./app.js";
+import { activity, approvals, events, projects, runs, taskDeps, tasks } from "./db/schema.js";
+import { database, loadEnv, rootPath, RuntimeEnv } from "./runtime.js";
+import { git } from "./workspace.js";
+
+const origin = "http://localhost:3000";
+const prefix = "agent-team-test-" + randomUUID();
+const projectIds: string[] = [];
+let dir: string;
+let env: ReturnType<typeof RuntimeEnv.parse>;
+let db: ReturnType<typeof database>;
+let app: Awaited<ReturnType<typeof createApp>>;
+let api: string;
+
+async function start() {
+  app = await createApp({ db: db.db, webOrigin: origin, configDir: join(dir, "config"), redisUrl: env.REDIS_URL,
+    executionOptions: { worktreeRoot: join(dir, "worktrees"), logs: join(dir, "logs"), prefix, pollMs: 100, quotaMs: 2000 } });
+  await app.listen(0, "127.0.0.1");
+  api = (await app.getUrl()) + "/api";
+}
+
+beforeAll(async () => {
+  loadEnv();
+  env = RuntimeEnv.parse(process.env);
+  const url = new URL(env.DATABASE_URL);
+  const redis = new URL(env.REDIS_URL);
+  const local = ["127.0.0.1", "localhost", "[::1]"];
+  if (!local.includes(url.hostname) || !local.includes(redis.hostname)) throw Error("Integration requires local Postgres and Redis");
+  url.search = "";
+  url.pathname = "/postgres";
+  const admin = new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 2000 });
+  await admin.connect();
+  try {
+    const exists = await admin.query("select 1 from pg_database where datname = 'agent_team_test'");
+    if (!exists.rowCount) await admin.query("create database agent_team_test");
+  } finally {
+    await admin.end();
+  }
+  url.pathname = "/agent_team_test";
+  db = database(url.href);
+  const { rows } = await db.pool.query("select current_database() as name");
+  if (rows[0]?.name !== "agent_team_test") throw Error("Unsafe test database");
+  await migrate(db.db, { migrationsFolder: join(rootPath, "apps/server/drizzle") });
+  dir = await mkdtemp(join(tmpdir(), "atb-"));
+  await mkdir(join(dir, "config", "rules"), { recursive: true });
+  await writeFile(join(dir, "config", "roles.yaml"), [
+    "roles:", "  lead: { cli: claude, reviewer: codex, allowedTools: [Read, Grep, Glob] }",
+    "  dev: { cli: claude, reviewer: codex, allowedTools: [Read, Edit, Write] }",
+  ].join("\n"));
+  await writeFile(join(dir, "config", "rules", "global.md"), "Test instructions");
+  const fake = fileURLToPath(new URL("./fixtures/fake-agent.mjs", import.meta.url));
+  for (const key of ["CLAUDE_CLI_PATH", "CODEX_CLI_PATH", "CURSOR_CLI_PATH", "AGY_CLI_PATH"]) vi.stubEnv(key, fake);
+  await start();
+});
+
+afterAll(async () => {
+  await app?.close();
+  try {
+    if (projectIds.length) await db.db.transaction(async tx => {
+      const ids = tx.select({ id: runs.id }).from(runs).where(inArray(runs.projectId, projectIds));
+      await tx.delete(events).where(inArray(events.runId, ids));
+      for (const table of [runs, approvals, activity, taskDeps, tasks]) {
+        await tx.delete(table).where(inArray(table.projectId, projectIds));
+      }
+      await tx.delete(projects).where(inArray(projects.id, projectIds));
+    });
+    if (env && dir) {
+      const redis = createClient({ url: env.REDIS_URL, socket: { connectTimeout: 2000, reconnectStrategy: false } });
+      redis.on("error", () => {});
+      await redis.connect();
+      try {
+        for await (const keys of redis.scanIterator({ MATCH: prefix + ":*" })) {
+          if (keys.length) await redis.del(keys);
+        }
+      } finally {
+        await redis.quit();
+      }
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await db?.pool.end();
+    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+function call(path: string, body?: object) {
+  return fetch(api + path, body === undefined ? undefined : { method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+async function ok(response: Response) {
+  const data = await response.json();
+  expect(response.ok, JSON.stringify(data)).toBe(true);
+  return data;
+}
+
+async function setup(idea: string) {
+  const repoPath = join(dir, randomUUID().slice(0, 8));
+  await mkdir(repoPath);
+  await git(repoPath, "init", "--initial-branch=main");
+  await writeFile(join(repoPath, "AGENTS.md"), "Original instructions\n");
+  await writeFile(join(repoPath, "package.json"), JSON.stringify({ scripts: { test: "node check.cjs" } }));
+  await writeFile(join(repoPath, "check.cjs"), 'const fs = require("node:fs"); if (fs.readFileSync("one.txt", "utf8") !== "PASS") process.exit(1);');
+  await git(repoPath, "add", ".");
+  await git(repoPath, "commit", "-m", "test: initialize");
+  const project = ProjectSummary.parse(await ok(await call("/projects", { name: idea, idea, repoMode: "existing", repoPath })));
+  projectIds.push(project.id);
+  return { project, repoPath, route: "/projects/" + project.id };
+}
+
+async function detail(route: string) {
+  return ProjectDetail.parse(await ok(await call(route)));
+}
+
+async function waitTask(route: string, specId: string, status: TaskView["status"]) {
+  return vi.waitFor(async () => {
+    const task = (await detail(route)).tasks.find(task => task.specId === specId);
+    expect(task?.status).toBe(status);
+    return task!;
+  }, { timeout: 35_000, interval: 150 });
+}
+
+async function approvedPlan(idea: string) {
+  const fixture = await setup(idea);
+  await vi.waitFor(async () => expect((await detail(fixture.route)).phase).toBe("plan_review"), { timeout: 15_000, interval: 100 });
+  await ok(await call(fixture.route + "/plan/approve", {}));
+  return fixture;
+}
+
+async function approve(route: string, task: TaskView) {
+  return call(route + "/tasks/" + task.id + "/approve", {});
+}
+
+it("drives two dependent tasks through human merge and excludes generated files", async () => {
+  const { route, repoPath } = await approvedPlan("dependent");
+  const one = await waitTask(route, "one", "awaiting_approval");
+  expect((await detail(route)).tasks.find(task => task.specId === "two")?.status).toBe("blocked");
+  expect(one.evidence?.checks).toEqual([{ name: "test", ok: true, detail: "Kiểm tra thành công." }]);
+  expect(one.evidence?.review?.pass).toBe(true);
+  expect(one.evidence?.files[0]?.path).toBe("one.txt");
+  const mergedOne = TaskView.parse(await ok(await approve(route, one)));
+  expect(mergedOne.status).toBe("done");
+  expect((await git(repoPath, "rev-parse", "main")).trim()).toBe(mergedOne.mergedSha);
+  const two = await waitTask(route, "two", "awaiting_approval");
+  expect(TaskView.parse(await ok(await approve(route, two))).status).toBe("done");
+  expect(await readFile(join(repoPath, "two.txt"), "utf8")).toBe("PASS");
+  expect(await readFile(join(repoPath, "AGENTS.md"), "utf8")).toMatch(/^Original instructions\r?\n$/);
+  expect(await git(repoPath, "ls-tree", "-r", "--name-only", "HEAD")).not.toMatch(/\.agent-tasks|GEMINI\.md|CLAUDE\.md/);
+  for (const task of [one, two]) expect(await git(repoPath, "worktree", "list")).not.toContain(task.id);
+});
+
+it.each(["verify-retry", "review", "invalid-review", "exhausted"])("handles %s across attempts", async idea => {
+  const { route } = await approvedPlan(idea);
+  const task = await waitTask(route, "one", ["exhausted", "invalid-review"].includes(idea) ? "failed" : "awaiting_approval");
+  expect(task.attempts).toBe(2);
+  expect(task.runs.filter(run => run.kind === "work")).toHaveLength(2);
+  if (idea === "review") expect(task.runs.filter(run => run.kind === "review")).toHaveLength(2);
+  if (idea === "invalid-review") {
+    expect(task.evidence?.review?.pass).toBe(false);
+    expect(task.runs.filter(run => run.errorKind === "invalid_review")).toHaveLength(2);
+  }
+});
+
+it("retries invalid plans once and lets the user request another Lead run", async () => {
+  const corrected = await approvedPlan("plan-retry");
+  await waitTask(corrected.route, "one", "awaiting_approval");
+  const { route } = await setup("invalid");
+  await vi.waitFor(async () => expect((await detail(route)).feed.some(item => item.text.includes("sau hai lần"))).toBe(true),
+    { timeout: 15_000, interval: 150 });
+  expect((await detail(route)).phase).toBe("planning");
+  expect((await call(route + "/plan/ask-lead", {})).status).toBe(200);
+});
+
+it("resumes a quota-paused CLI and keeps its work attempt", async () => {
+  const { route } = await approvedPlan("quota");
+  const paused = await waitTask(route, "one", "paused");
+  expect(paused.runs[0]?.errorKind).toBe("quota");
+  const resumed = await waitTask(route, "one", "awaiting_approval");
+  expect(resumed.attempts).toBe(1);
+});
+
+it("stops a fake CLI and its child process", async () => {
+  const { route } = await approvedPlan("hang");
+  const started = await vi.waitFor(async () => {
+    const task = (await detail(route)).tasks[0]!;
+    const tool = task.events.map(event => event.payload).find(payload => JSON.stringify(payload).includes("childPid"));
+    expect(tool).toBeDefined();
+    const child = JSON.parse(JSON.stringify(tool)).payload.input.childPid as number;
+    return { task, child };
+  }, { timeout: 15_000, interval: 150 });
+  const runId = started.task.runs.find(run => run.status === "running")!.id;
+  await ok(await call(route + "/tasks/" + started.task.id + "/stop", { runId }));
+  expect(await waitTask(route, "one", "failed")).toMatchObject({ status: "failed" });
+  if (process.platform === "win32") expect(() => process.kill(started.child, 0)).toThrow(/ESRCH/);
+});
+
+it("keeps approval pending when the base is dirty or the merge conflicts", async () => {
+  const { route, repoPath } = await approvedPlan("dependent");
+  const one = await waitTask(route, "one", "awaiting_approval");
+  await writeFile(join(repoPath, "one.txt"), "User change");
+  for (let i = 0; i < 2; i++) {
+    const response = await approve(route, one);
+    expect(response.status).toBe(409);
+    expect(ApiErrorResponse.parse(await response.json()).code).toBe("CONFLICT");
+    expect((await detail(route)).tasks[0]?.status).toBe("awaiting_approval");
+    if (i === 0) {
+      await git(repoPath, "add", "one.txt");
+      await git(repoPath, "commit", "-m", "test: conflict with task");
+    }
+  }
+  expect(await readFile(join(repoPath, "one.txt"), "utf8")).toBe("User change");
+});
+
+it("recovers a persisted orphan run on boot and retains the task worktree", async () => {
+  const { route, project } = await approvedPlan("dependent");
+  const one = await waitTask(route, "one", "awaiting_approval");
+  const workspace = join(dir, "worktrees", one.id);
+  await app.close();
+  await writeFile(join(workspace, "retained.txt"), "Work kept");
+  const orphanId = randomUUID();
+  const logPath = join(dir, "logs", orphanId + ".ndjson");
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"],
+    { stdio: "ignore", detached: process.platform !== "win32", windowsHide: true });
+  await once(child, "spawn");
+  try {
+    const started = await processIdentity(child.pid!);
+    if (started) await writeFile(logPath + ".pid", JSON.stringify({ pid: child.pid, started }));
+    await db.db.insert(runs).values({ id: orphanId, projectId: project.id, taskId: one.id, kind: "work", cli: "claude",
+      status: "running", sessionId: "recovered", logPath, pid: child.pid });
+    await db.db.update(tasks).set({ status: "running" }).where(eq(tasks.id, one.id));
+    await start();
+    const recovered = await waitTask(route, "one", "awaiting_approval");
+    expect(recovered.attempts).toBe(1);
+    expect(recovered.runs.find(item => item.id === orphanId)?.errorKind).toBe("interrupted");
+    expect(await readFile(join(workspace, "retained.txt"), "utf8")).toBe("Work kept");
+    if (process.platform === "win32" || process.platform === "linux") {
+      expect(started).toBeDefined();
+      expect(await processIdentity(child.pid!)).toBeUndefined();
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) killProcessTree(child.pid!);
+  }
+});

@@ -1,5 +1,9 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
+import { stripVTControlCharacters } from "node:util";
+import { promisify } from "node:util";
 import { terminalOutcome } from "./stream-parser.js";
 
 export const TERMINAL_GRACE_MS = 2000;
@@ -9,6 +13,7 @@ type Options = {
   env: NodeJS.ProcessEnv;
   input: string;
   timeoutMs: number;
+  silenceMs?: number;
   graceMs?: number;
   signal?: AbortSignal;
   terminal?: boolean;
@@ -27,6 +32,24 @@ export function killProcessTree(pid: number) {
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function processIdentity(pid: number): Promise<string | undefined> {
+  if (!Number.isSafeInteger(pid) || pid < 1) return;
+  try {
+    if (process.platform === "win32") {
+      const command = `$p = Get-Process -Id ${pid} -ErrorAction Stop; $p.StartTime.ToUniversalTime().Ticks`;
+      const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command],
+        { windowsHide: true, timeout: 3000 });
+      return stdout.trim() || undefined;
+    }
+    if (process.platform === "linux") {
+      const stat = await readFile("/proc/" + pid + "/stat", "utf8");
+      return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    }
+  } catch {
+    return undefined;
   }
 }
 
@@ -72,9 +95,12 @@ export function runCliProcess(file: string, args: string[], options: Options) {
 
     const lines = options.terminal === false ? undefined : createInterface({ input: child.stdout, crlfDelay: Infinity });
     let timer = setTimeout(() => stop(), options.timeoutMs);
+    const silence = options.silenceMs ? setTimeout(() => stop(), options.silenceMs) : undefined;
     const abort = () => stop(new Error("Process stopped"));
     options.signal?.addEventListener("abort", abort, { once: true });
-    child.once("spawn", () => { if (child.pid !== undefined) options.onPid?.(child.pid); });
+    child.once("spawn", () => {
+      try { if (child.pid !== undefined) options.onPid?.(child.pid); } catch (error) { stop(Error(String(error))); }
+    });
     lines?.on("line", line => {
       if (finished || outcome) return;
       outcome = terminalOutcome(line);
@@ -87,6 +113,7 @@ export function runCliProcess(file: string, args: string[], options: Options) {
     function finish(status: number | null, timedOut: boolean, error?: Error, cleanupFailed?: boolean) {
       finished = true;
       clearTimeout(timer);
+      clearTimeout(silence);
       // Inherited pipes can stay open after the CLI itself has exited.
       options.signal?.removeEventListener("abort", abort);
       lines?.close();
@@ -110,11 +137,12 @@ export function runCliProcess(file: string, args: string[], options: Options) {
       let bytes = 0;
       return (chunk: Buffer) => {
         if (finished) return;
+        clearTimeout(silence);
         bytes += chunk.length;
         if (bytes > 32 * 1024 * 1024) stop(Error("CLI output exceeded 32 MiB per stream"));
         else {
           chunks.push(chunk);
-          options.onChunk?.(stream, chunk);
+          try { options.onChunk?.(stream, chunk); } catch (error) { stop(Error(String(error))); }
         }
       };
     }
@@ -128,5 +156,75 @@ export function runCliProcess(file: string, args: string[], options: Options) {
       if (error.code !== "EPIPE" && error.code !== "ERR_STREAM_DESTROYED") stop(error);
     });
     child.stdin.end(options.input);
+  });
+}
+
+type Pty = {
+  pid: number;
+  kill(): void;
+  write(text: string): void;
+  onData(callback: (data: string) => void): { dispose(): void };
+  onExit(callback: (event: { exitCode: number }) => void): { dispose(): void };
+};
+
+export function runCliPty(file: string, args: string[], options: Options): ReturnType<typeof runCliProcess> {
+  const require = createRequire(import.meta.url);
+  const pty = require("@lydell/node-pty") as { spawn(file: string, args: string[], options: object): Pty };
+  return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(Error("Process stopped"));
+      return;
+    }
+    const child = pty.spawn(file, args, { cwd: options.cwd, env: options.env, cols: 240, rows: 40 });
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let partial = "";
+    let outcome: ReturnType<typeof terminalOutcome>;
+    let timer = setTimeout(() => stop(), options.timeoutMs);
+    const abort = () => stop(Error("Process stopped"));
+    options.signal?.addEventListener("abort", abort, { once: true });
+    const dataListener = child.onData(data => {
+      try {
+        const clean = stripVTControlCharacters(data);
+        const buffer = Buffer.from(clean);
+        bytes += buffer.length;
+        if (bytes > 32 * 1024 * 1024) throw Error("CLI output exceeded 32 MiB");
+        chunks.push(buffer);
+        options.onChunk?.("stdout", buffer);
+        if (outcome) return;
+        const lines = (partial + clean).split("\n");
+        partial = lines.pop()!;
+        outcome = lines.map(terminalOutcome).find(Boolean);
+        if (outcome) {
+          clearTimeout(timer);
+          timer = setTimeout(() => stop(), options.graceMs ?? TERMINAL_GRACE_MS);
+        }
+      } catch (error) {
+        stop(Error(String(error)));
+      }
+    });
+    const exitListener = child.onExit(({ exitCode }) => finish(exitCode, false));
+    let finished = false;
+    function finish(status: number | null, timedOut: boolean, error?: Error) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", abort);
+      dataListener.dispose();
+      exitListener.dispose();
+      resolve({ stdout: Buffer.concat(chunks), stderr: Buffer.alloc(0), status,
+        outcome: outcome ?? terminalOutcome(partial), timedOut, error });
+    }
+    function stop(error?: Error) {
+      if (finished) return;
+      if (!killProcessTree(child.pid)) child.kill();
+      finish(null, !outcome && !error, error);
+    }
+    try {
+      options.onPid?.(child.pid);
+      child.write(options.input.trimEnd() + "\r\x1a\r");
+    } catch (error) {
+      stop(Error(String(error)));
+    }
   });
 }

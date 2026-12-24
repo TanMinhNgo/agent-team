@@ -11,9 +11,9 @@ const routes = {
   draft: { approve_plan: "ready", approve_blocked: "blocked" },
   blocked: { unblock: "ready" },
   ready: { start: "running" },
-  running: { submitted: "verifying", pause: "paused", fail: "failed" },
-  verifying: { verified: "reviewing", verify_failed: "changes_requested", fail: "failed" },
-  reviewing: { review_passed: "awaiting_approval", request_changes: "changes_requested", pause: "paused", fail: "failed" },
+  running: { submitted: "verifying", pause: "paused", fail: "failed", recover: "ready" },
+  verifying: { verified: "reviewing", verify_failed: "changes_requested", fail: "failed", recover: "verifying" },
+  reviewing: { review_passed: "awaiting_approval", request_changes: "changes_requested", pause: "paused", fail: "failed", recover: "reviewing" },
   awaiting_approval: { approve: "done", request_changes: "changes_requested" },
   changes_requested: { start: "running" },
   paused: { resume: "running" },
@@ -38,7 +38,8 @@ export function transition(task: TaskState, event: TaskEvent): TaskState {
   if ((event === "start" || next === "changes_requested") && attempts >= maxAttempts) next = "failed";
   const result: TaskState = {
     ...rest, status: next, maxAttempts,
-    attempts: event === "retry" ? 0 : attempts + Number(event === "start" && next === "running"),
+    attempts: event === "retry" ? 0 : event === "recover" && status === "running" ? Math.max(0, attempts - 1) :
+      attempts + Number(event === "start" && next === "running"),
   };
   if (next === "paused" && (status === "running" || status === "reviewing")) result.pausedFrom = status;
   return result;

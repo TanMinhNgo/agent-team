@@ -19,6 +19,8 @@ export const RuntimeEnv = z.object({
   DATABASE_URL: z.url(),
   REDIS_URL: z.url().default("redis://127.0.0.1:6379"),
   SERVER_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  AGENT_WORKTREE_ROOT: z.string().min(1).optional(),
+  AGENT_BULLMQ_PREFIX: z.string().regex(/^[A-Za-z0-9_-]+$/).default("agent-team"),
   WEB_ORIGIN: z.url().refine(value => {
     const url = new URL(value);
     return ["http:", "https:"].includes(url.protocol) && url.origin === value;

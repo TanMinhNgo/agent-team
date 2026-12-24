@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { createApp } from "./app.js";
 import { database, loadEnv, rootPath, RuntimeEnv } from "./runtime.js";
 
@@ -7,6 +8,10 @@ const env = RuntimeEnv.parse(process.env);
 const { pool, db } = database(env.DATABASE_URL);
 const app = await createApp({
   db, webOrigin: env.WEB_ORIGIN, configDir: join(rootPath, "config"), redisUrl: env.REDIS_URL,
+  executionOptions: {
+    worktreeRoot: env.AGENT_WORKTREE_ROOT ?? (process.platform === "win32" ? "C:\\agw" : join(tmpdir(), "agw")),
+    logs: join(rootPath, "logs"), prefix: env.AGENT_BULLMQ_PREFIX,
+  },
 });
 const shutdown = async () => {
   await app.close();

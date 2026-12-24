@@ -7,6 +7,7 @@ import type { ErrorRequestHandler, RequestHandler } from "express";
 import { EmptyRequest } from "@agent-team/shared";
 import { ProjectsController, SettingsController } from "./controllers.js";
 import { PHASE_EXECUTION, noExecution, type PhaseExecutionPort } from "./execution-port.js";
+import { Execution, type ExecutionOptions } from "./execution.js";
 import { ApiError, ApiErrorFilter, localRequests, parse, respondError } from "./http.js";
 import { ProjectEvents } from "./project-events.js";
 import { DB, ProjectsService } from "./projects.js";
@@ -19,15 +20,17 @@ type Options = {
   configDir: string;
   redisUrl: string;
   execution?: PhaseExecutionPort;
+  executionOptions?: ExecutionOptions;
 };
 
 export async function createApp(options: Options) {
+  const runner = options.executionOptions ? new Execution(options.executionOptions, options.redisUrl) : undefined;
   @Module({
     controllers: [ProjectsController, SettingsController],
     providers: [
       ProjectsService, ProjectEvents, SettingsService,
       { provide: DB, useValue: options.db },
-      { provide: PHASE_EXECUTION, useValue: options.execution ?? noExecution },
+      { provide: PHASE_EXECUTION, useValue: runner ?? options.execution ?? noExecution },
       { provide: SETTINGS_DIR, useValue: options.configDir },
       { provide: REDIS_URL, useValue: options.redisUrl },
     ],
@@ -48,11 +51,11 @@ export async function createApp(options: Options) {
       parse(EmptyRequest, req.query);
       if (req.method === "GET" || req.method === "HEAD") {
         if (req.headers["transfer-encoding"] || Number(req.headers["content-length"]) > 0) {
-          throw new ApiError(400, "VALIDATION_ERROR", "Unexpected request body");
+          throw new ApiError(400, "VALIDATION_ERROR", "Yêu cầu này không nhận nội dung.");
         }
       } else if (!req.is("application/json") &&
           (req.headers["transfer-encoding"] || Number(req.headers["content-length"]) > 0)) {
-        throw new ApiError(400, "VALIDATION_ERROR", "Use application/json for request bodies");
+        throw new ApiError(400, "VALIDATION_ERROR", "Hãy gửi nội dung yêu cầu dưới dạng application/json.");
       }
       next();
     } catch (error) {
@@ -63,10 +66,18 @@ export async function createApp(options: Options) {
   app.use(json({ limit: "2mb" }));
   const handleJsonError: ErrorRequestHandler = (error, _req, res, _next) => {
     respondError(error.status === 413
-      ? new ApiError(413, "BODY_TOO_LARGE", "Request body exceeds the size limit")
-      : new ApiError(400, "VALIDATION_ERROR", "Malformed JSON request body"), res);
+      ? new ApiError(413, "BODY_TOO_LARGE", "Nội dung yêu cầu vượt quá giới hạn dung lượng.")
+      : new ApiError(400, "VALIDATION_ERROR", "Nội dung JSON của yêu cầu không hợp lệ."), res);
   };
   app.use(handleJsonError);
   app.useGlobalFilters(new ApiErrorFilter());
+  if (runner) {
+    try {
+      await runner.start(options.db, app.get(ProjectEvents), app.get(SettingsService), app.get(ProjectsService));
+    } catch (error) {
+      await app.close().catch(() => {});
+      throw error;
+    }
+  }
   return app;
 }

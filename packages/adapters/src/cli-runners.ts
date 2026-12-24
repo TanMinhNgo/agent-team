@@ -1,11 +1,10 @@
-import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import type { AgentEvent, CliKind } from "@agent-team/shared";
 import type { AgentRunner, RunErrorKind, RunOutcome, RunRequest } from "./agent-runner.js";
 import { permissionArgs, UnsupportedPermissions } from "./permissions.js";
-import { runCliProcess } from "./process-runner.js";
+import { runCliProcess, runCliPty } from "./process-runner.js";
 import { StreamParser } from "./stream-parser.js";
 
 const windows = process.platform === "win32";
@@ -25,10 +24,13 @@ function invocation(cli: CliKind, env: NodeJS.ProcessEnv): [string, ...string[]]
   const configured = process.env[variable];
   const bin = binaries[cli] + (windows ? cli === "cursor" ? ".ps1" : ".exe" : "");
   // Search absolute PATH entries only so the target repository cannot shadow the executable.
-  const where = windows ? join(process.env.SystemRoot || "C:\\Windows", "System32", "where.exe") : "/usr/bin/which";
-  const file = configured ? resolve(configured) : spawnSync(where, windows ? ["$PATH:" + bin] : [bin],
-    { encoding: "utf8", windowsHide: true, timeout: 5000, env }).stdout?.trim().split(/\r?\n/)[0];
-  if (!file || resolve(file) !== file || !lstatSync(file, { throwIfNoEntry: false })) {
+  const path = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1];
+  const exists = (file: string) => {
+    const entry = lstatSync(file, { throwIfNoEntry: false });
+    return entry?.isFile() || entry?.isSymbolicLink();
+  };
+  const file = configured || path?.split(delimiter).filter(isAbsolute).map(dir => join(dir, bin)).find(exists);
+  if (!file || !isAbsolute(file) || !exists(file)) {
     throw new Error("Không tìm thấy CLI " + cli + ". Hãy đặt " + variable + " hoặc thêm CLI vào PATH.");
   }
   if (/\.[cm]?js$/i.test(file)) return [process.execPath, file];
@@ -41,7 +43,7 @@ function invocation(cli: CliKind, env: NodeJS.ProcessEnv): [string, ...string[]]
 
 export function cliArgs(cli: CliKind, request: RunRequest) {
   const { sessionId } = request;
-  if (sessionId && !/^[\w.-]{1,200}$/.test(sessionId) || sessionId?.startsWith("-")) throw Error("Invalid CLI session ID");
+  if (sessionId && (!/^[\w.-]{1,200}$/.test(sessionId) || sessionId.startsWith("-"))) throw Error("Invalid CLI session ID");
   const policy = permissionArgs(cli, request.allowedTools, request.readOnly ?? false);
   const stream = ["--output-format", "stream-json"];
   switch (cli) {
@@ -95,12 +97,23 @@ class CliRunner implements AgentRunner {
         wake?.();
       };
       const signal = request.signal ? AbortSignal.any([request.signal, abort.signal]) : abort.signal;
-      const running = runCliProcess(file, [...prefix, ...args], {
-        cwd: request.cwd, env, input, timeoutMs: request.timeoutMs ?? 300_000, signal, onPid: request.onPid,
+      const timeoutMs = request.timeoutMs ?? 300_000;
+      const started = Date.now();
+      const options: Parameters<typeof runCliProcess>[2] = {
+        cwd: request.cwd, env, input, timeoutMs, silenceMs: this.cli === "agy" && windows ? 10_000 : undefined,
+        signal, onPid: request.onPid,
         onChunk(stream, chunk) {
           request.onOutput?.(stream, chunk);
           if (stream === "stdout") enqueue(parser.push(chunk));
         },
+      };
+      const running = runCliProcess(file, [...prefix, ...args], options).then(async result => {
+        const remaining = timeoutMs - (Date.now() - started);
+        if (this.cli === "agy" && windows && !signal.aborted && !result.error && !result.cleanupFailed &&
+          !result.stdout.length && !result.stderr.length && remaining > 0) {
+          return runCliPty(file, [...prefix, ...args], { ...options, timeoutMs: remaining });
+        }
+        return result;
       }).then(result => {
         enqueue(parser.end());
         const stderr = result.stderr.toString();

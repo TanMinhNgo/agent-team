@@ -1,0 +1,234 @@
+import { appendFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
+import { agentRunners, processIdentity, type AgentRunner, type RunOutcome, type RunRequest } from "@agent-team/adapters";
+import type { AgentEvent, CliKind, SubmitPlanRequest, TaskEvidence } from "@agent-team/shared";
+import type { TaskEvent } from "@agent-team/core";
+import { leadPrompt, parsePlan, parseReview, responseText, reviewPrompt } from "./agent-output.js";
+import { events, projects, runs, tasks } from "./db/schema.js";
+import { git, ruleText, Workspace } from "./workspace.js";
+import { verify } from "./verifier.js";
+import type { Database } from "./runtime.js";
+import type { SettingsService } from "./settings.js";
+import type { ProjectEvents } from "./project-events.js";
+
+export type ProjectRow = typeof projects.$inferSelect;
+export type TaskRow = typeof tasks.$inferSelect;
+export type RunRow = typeof runs.$inferSelect;
+export type StageResult = Omit<RunOutcome, "errorKind"> & {
+  errorKind?: RunOutcome["errorKind"] | "invalid_plan" | "invalid_review";
+  event?: TaskEvent;
+  note: string;
+  plan?: SubmitPlanRequest;
+  task?: Partial<Pick<TaskRow, "branch" | "candidateSha" | "evidence">>;
+};
+
+const runNotes = {
+  quota: "CLI đã hết hạn mức. Lượt chạy sẽ được lên lịch lại.",
+  permissions: "CLI bị từ chối quyền hoặc không hỗ trợ quyền công cụ đã cấu hình. Xem log để biết chi tiết.",
+  timeout: "Lượt chạy đã vượt quá thời gian cho phép.",
+  stopped: "Lượt chạy đã được dừng.",
+  process: "CLI không hoàn tất lượt chạy. Xem log để biết chi tiết.",
+};
+
+function failed(outcome: RunOutcome): StageResult {
+  const errorKind = outcome.errorKind ?? "process";
+  return { ...outcome, errorKind, event: errorKind === "quota" ? "pause" : "fail", note: runNotes[errorKind] };
+}
+
+export class RunPipeline {
+  constructor(
+    private readonly db: Database,
+    private readonly settings: SettingsService,
+    private readonly bus: ProjectEvents,
+    readonly workspace: Workspace,
+    private readonly runners: Readonly<Record<CliKind, AgentRunner>> = agentRunners,
+  ) {}
+
+  async execute(run: RunRow, project: ProjectRow, task: TaskRow | undefined, signal: AbortSignal): Promise<StageResult> {
+    const settings = await this.settings.get();
+    const layers = settings.rules;
+    const log = run.logPath!;
+    let recorded = 0;
+    let pidWrite = Promise.resolve<unknown>(undefined);
+    const processOptions = {
+      signal,
+      onPid: (pid: number) => {
+        const identity = processIdentity(pid);
+        pidWrite = pidWrite.then(() => this.db.update(runs).set({ pid })
+          .where(and(eq(runs.id, run.id), eq(runs.status, "running")))).then(async () => {
+          const started = await identity;
+          if (started) await writeFile(log + ".pid", JSON.stringify({ pid, started }));
+        }).catch(error => console.error("Cannot record process identity", error));
+      },
+      onOutput: (stream: "stdout" | "stderr", chunk: Buffer) => appendFileSync(stream === "stdout" ? log : log + ".stderr", chunk),
+    };
+    const record = async (event: AgentEvent) => {
+      if (event.type === "session") {
+        await this.db.update(runs).set({ sessionId: event.sessionId.slice(0, 200) })
+          .where(and(eq(runs.id, run.id), eq(runs.status, "running")));
+      }
+      if (event.type === "raw" || recorded >= 300) return;
+      const encoded = JSON.stringify(event);
+      const payload = Buffer.byteLength(encoded) <= 8192 ? event : {
+        type: "raw", line: "Sự kiện vượt giới hạn hiển thị. Xem log của lượt chạy.",
+      };
+      await this.db.insert(events).values({ runId: run.id, payload });
+      recorded++;
+      if (task && (recorded === 1 || recorded % 10 === 0)) {
+        this.bus.publish({ type: "task.updated", projectId: project.id, taskId: task.id });
+      }
+    };
+    const agent = async (request: RunRequest) => {
+      let resultText: string | undefined;
+      let lastMessage = "";
+      const stream = this.runners[run.cli].run({ ...request, ...processOptions });
+      let outcome: RunOutcome;
+      try {
+        while (true) {
+          const item = await stream.next();
+          if (item.done) {
+            outcome = item.value;
+            break;
+          }
+          const event = item.value;
+          if (event.type === "message") lastMessage = event.text;
+          resultText = responseText(event) ?? resultText;
+          if (event.type === "error") appendFileSync(log + ".stderr", "\n" + event.message + "\n");
+          await record(event);
+        }
+      } finally {
+        await stream.return({ exitCode: null, errorKind: "stopped" });
+        await pidWrite;
+      }
+      return { outcome, output: resultText || lastMessage };
+    };
+    const leadTools = settings.roles.lead?.allowedTools;
+    if (run.kind === "lead") {
+      if (!leadTools) return failed({ exitCode: null, errorKind: "permissions" });
+      await this.workspace.init(project);
+      const files = (await git(project.repoPath, "ls-tree", "-r", "--name-only", "refs/heads/" + project.baseBranch)).slice(0, 8000);
+      const prompt = leadPrompt({ idea: project.idea, constraints: project.constraints, limits: project.limits },
+        settings.roles, ruleText(layers), files);
+      let correction = "";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const { outcome, output } = await agent({ cwd: project.repoPath, prompt: prompt + correction,
+          readOnly: true, allowedTools: leadTools });
+        if (outcome.errorKind) return failed(outcome);
+        try {
+          return { ...outcome, plan: parsePlan(output, settings.roles), note: "Lead đã lập kế hoạch." };
+        } catch (error) {
+          const details = error instanceof Error ? error.message.slice(0, 4000) : "Invalid JSON";
+          appendFileSync(log + ".stderr", "\n" + details + "\n");
+          correction = "\nThe previous output failed validation. Return a corrected plan. Validation errors:\n" + details;
+        }
+      }
+      return { exitCode: null, errorKind: "invalid_plan", note: "Lead trả về kế hoạch không hợp lệ sau hai lần. Hãy yêu cầu lập lại kế hoạch." };
+    }
+    if (!task) throw Error("Task run has no task");
+    const { path, branch } = await this.workspace.open(project, task);
+    if (run.kind === "verify") {
+      const candidate = task.candidateSha;
+      if (!candidate || await this.workspace.head(task) !== candidate) throw Error("Candidate branch changed");
+      const result = await verify(path, processOptions);
+      await pidWrite;
+      const clean = !(await git(path, "status", "--porcelain", "--untracked-files=no")).trim();
+      const ok = result.ok && clean && await this.workspace.head(task) === candidate;
+      const note = ok ? "Đã hoàn tất kiểm tra tự động." :
+        result.note ?? "Lệnh kiểm tra đã thay đổi nội dung đã commit của tác vụ.";
+      return { exitCode: ok ? 0 : 1, errorKind: ok ? undefined : "process", event: ok ? "verified" : "verify_failed", note, task: {
+        evidence: { criteria: task.evidence?.criteria ?? [], files: task.evidence?.files ?? [], checks: result.checks },
+      } };
+    }
+    const previous = await this.db.select({ sessionId: runs.sessionId }).from(runs)
+      .where(and(eq(runs.taskId, task.id), eq(runs.kind, run.kind), eq(runs.cli, run.cli),
+        ne(runs.id, run.id), isNotNull(runs.sessionId))).orderBy(desc(runs.createdAt)).limit(1);
+    const sessionId = previous[0]?.sessionId ?? undefined;
+    await this.workspace.clearRules(task);
+    if (run.kind === "work") {
+      const role = Object.hasOwn(settings.roles, task.role) ? settings.roles[task.role] : undefined;
+      if (!role) return failed({ exitCode: null, errorKind: "permissions" });
+      const prompt = [
+        "Implement this task in the current worktree. Do not stage, commit, change Git configuration, amend instructions, or push.",
+        "Your allowed tools are configured by the host. Put optional results in the hand-off directory.",
+        JSON.stringify({ id: task.specId, title: task.title, goal: task.goal, criteria: task.acceptanceCriteria,
+          constraints: project.constraints, feedback: task.note, review: task.evidence?.review?.comments,
+          handoff: ".agent-tasks/" + task.id }),
+      ].join("\n");
+      await this.workspace.briefing(task, prompt);
+      const head = await this.workspace.head(task);
+      let outcome: RunOutcome;
+      let output: string;
+      try {
+        await this.workspace.rules(task, layers);
+        ({ outcome, output } = await agent({ cwd: path, prompt, sessionId, allowedTools: role.allowedTools }));
+      } finally {
+        await this.workspace.clearRules(task);
+      }
+      if (outcome.errorKind) {
+        const result = failed(outcome);
+        return { ...result, task: { branch } };
+      }
+      signal.throwIfAborted();
+      const candidateSha = await this.workspace.commit(task, head);
+      const { files } = await changedFiles(path, project.baseBranch);
+      await this.workspace.handoff(task, "result.json", JSON.stringify({ taskId: task.specId,
+        summary: output.trim().slice(0, 2000) || "Đã hoàn tất tác vụ.", changedFiles: files.map(file => file.path), tests: [] }, null, 2));
+      return { ...outcome, event: "submitted", note: "CLI đã hoàn tất tác vụ. Đang chờ kiểm tra tự động.",
+        task: { branch, candidateSha, evidence: {
+          criteria: task.acceptanceCriteria.map(text => ({ text, met: null })), checks: [], files,
+        } } };
+    }
+    if (!leadTools || task.cli === run.cli) return failed({ exitCode: null, errorKind: "permissions" });
+    if (await this.workspace.head(task) !== task.candidateSha) throw Error("Candidate branch changed after verification");
+    const { diff } = await changedFiles(path, project.baseBranch);
+    const { outcome, output } = await agent({ cwd: path, prompt: reviewPrompt(task, diff, ruleText(layers)),
+      sessionId, allowedTools: leadTools, readOnly: true });
+    if (outcome.errorKind) return failed(outcome);
+    let pass = false;
+    let invalid = false;
+    let note: string;
+    let findings: string[];
+    try {
+      const review = parseReview(output, task.specId);
+      pass = review.verdict === "approved";
+      note = review.summary.slice(0, 2000);
+      findings = review.findings.slice(0, 40).map(text => text.slice(0, 2000));
+    } catch {
+      invalid = true;
+      note = "CLI đánh giá trả về kết quả không hợp lệ. Hãy tạo lại kết quả đánh giá đúng định dạng.";
+      findings = [note];
+    }
+    await this.workspace.handoff(task, "review.md", [note, ...findings].join("\n\n"));
+    const evidence = task.evidence ?? { criteria: [], files: [], checks: [] };
+    return { ...outcome, errorKind: invalid ? "invalid_review" : undefined, event: pass ? "review_passed" : "request_changes",
+      note: pass ? "Đánh giá đạt. Đang chờ bạn phê duyệt hợp nhất." :
+        invalid ? note : "Đánh giá yêu cầu chỉnh sửa. Xem nhận xét để biết chi tiết.",
+      task: { evidence: { ...evidence, criteria: pass ? evidence.criteria.map(criterion => ({ ...criterion, met: true, proof: note })) : evidence.criteria,
+        review: { pass, comments: [note, ...findings].slice(0, 40)
+        .map(text => ({ where: "", text, blocking: !pass })) } } } };
+  }
+}
+
+async function changedFiles(cwd: string, baseBranch: string) {
+  const range = "refs/heads/" + baseBranch + "...HEAD";
+  const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames"];
+  const entries = await git(cwd, ...args, "--numstat", "-z", range, "--");
+  const files: TaskEvidence["files"] = [];
+  const diffParts: string[] = [];
+  let budget = 24_000;
+  for (const entry of entries.split("\0").filter(Boolean).slice(0, 100)) {
+    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(entry);
+    if (!match) continue;
+    const [, additions, deletions, path] = match;
+    const patch = budget > 0 ? await git(cwd, ...args, "--unified=2", range, "--", ":(literal)" + path)
+      .catch(() => "Diff omitted: output exceeds limit.\n") : "";
+    const part = patch.slice(0, Math.min(budget, 4000));
+    diffParts.push(part);
+    budget -= part.length;
+    const lines = part.split(/\r?\n/).filter(line => /^[ @+-]/.test(line) && !/^(---|\+\+\+)/.test(line))
+      .slice(0, 100).map(line => ({ kind: line[0] as "+" | "-" | " " | "@", code: line.slice(1, 501) }));
+    files.push({ path: path!, add: Number(additions) || 0, del: Number(deletions) || 0, lines });
+  }
+  return { files, diff: diffParts.join("\n") };
+}

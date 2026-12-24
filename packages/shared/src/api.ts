@@ -60,6 +60,7 @@ export const TaskView = z.object({
   status: TaskStatus, dependsOn: z.array(uid), attempts: z.int().nonnegative(), maxAttempts: z.int().positive(),
   acceptanceCriteria: z.array(text), note: z.string().nullable(), branch: z.string().nullable(),
   mergedSha: z.string().nullable(), runs: z.array(RunView), events: z.array(RunEventView),
+  verifierRun: RunView.omit({ kind: true }).optional(),
   evidence: TaskEvidence.nullable(),
 });
 export const ActivityItem = z.object({
