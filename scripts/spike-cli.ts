@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { parseLine, terminalOutcome } from "../packages/adapters/src/stream-parser.js";
-import { TERMINAL_GRACE_MS, killProcessTree, runCliProcess } from "./spike-process.js";
+import { TERMINAL_GRACE_MS, killProcessTree, runCliProcess } from "../packages/adapters/src/process-runner.js";
 
 const fixtures = resolve(process.env.SPIKE_FIXTURES_DIR || "logs/spike-fixtures");
 mkdirSync(fixtures, { recursive: true });

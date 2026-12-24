@@ -1,5 +1,11 @@
 import { it, expect } from "vitest";
-import { StreamParser, parseLine } from "./stream-parser.js";
+import { StreamParser, parseEvents, parseLine } from "./stream-parser.js";
+
+it("expands Claude assistant text and tool calls in the same record", () => {
+  const tool = { type: "tool_use", name: "Read", input: { file_path: "README.md" } };
+  const line = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Checking" }, tool] } });
+  expect(parseEvents(line)).toEqual([{ type: "message", text: "Checking" }, { type: "tool", name: "Read", payload: tool }]);
+});
 
 it("maps Codex responses without treating item warnings as turn failures", () => {
   const completed = (item: object) => parseLine(JSON.stringify({ type: "item.completed", item }));

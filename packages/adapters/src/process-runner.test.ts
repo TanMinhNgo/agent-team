@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { runCliProcess } from "./spike-process.js";
+import { runCliProcess } from "./process-runner.js";
 
 it.each([
   ['{"type":"turn.completed"}', "success", false, false],

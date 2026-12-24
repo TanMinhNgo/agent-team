@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { AgentEvent, CliKind } from "@agent-team/shared";
-import { StreamParser, parseLine, terminalOutcome } from "./stream-parser.js";
+import { StreamParser, parseEvents, parseLine, terminalOutcome } from "./stream-parser.js";
 
 function fixture(name: string) {
   return readFileSync(new URL("../fixtures/" + name, import.meta.url));
@@ -35,10 +35,10 @@ it.each(CliKind.options)("parses %s captures without losing records across chunk
     for (let i = 0; i < bytes.length; i += 37) events.push(...parser.push(bytes.subarray(i, i + 37)));
     events.push(...parser.end());
     const lines = bytes.toString().split(/\r?\n/).filter(Boolean);
-    expect(events).toEqual(lines.map(parseLine));
+    expect(events).toEqual(lines.flatMap(parseEvents));
     for (const event of events) AgentEvent.parse(event);
-    for (const [i, line] of lines.entries()) {
-      if (!line.startsWith("{")) expect(events[i]).toEqual({ type: "raw", line });
+    for (const line of lines.filter(line => !line.startsWith("{"))) {
+      expect(events).toContainEqual({ type: "raw", line });
     }
   }
 });
@@ -65,5 +65,5 @@ it("rejects an empty agy success with denied actions", () => {
   expect(terminalOutcome(line)).toBe("failure");
   expect(parseLine(line).type).toBe("rejected");
   expect(terminalOutcome(JSON.stringify({ event: "result", result: { ...result, response: "Done" } })))
-    .toBe("success");
+    .toBe("failure");
 });

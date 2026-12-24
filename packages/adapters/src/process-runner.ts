@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
-import { terminalOutcome } from "../packages/adapters/src/stream-parser.js";
+import { terminalOutcome } from "./stream-parser.js";
 
 export const TERMINAL_GRACE_MS = 2000;
 
@@ -10,6 +10,10 @@ type Options = {
   input: string;
   timeoutMs: number;
   graceMs?: number;
+  signal?: AbortSignal;
+  terminal?: boolean;
+  onPid?: (pid: number) => void;
+  onChunk?: (stream: "stdout" | "stderr", chunk: Buffer) => void;
 };
 
 export function killProcessTree(pid: number) {
@@ -51,6 +55,11 @@ export function runCliProcess(file: string, args: string[], options: Options) {
     error?: Error;
     cleanupFailed?: boolean;
   }>(resolve => {
+    if (options.signal?.aborted) {
+      resolve({ stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), status: null, outcome: undefined,
+        timedOut: false, error: new Error("Process stopped") });
+      return;
+    }
     const startedAt = Date.now();
     const child = spawn(file, args, {
       cwd: options.cwd, env: options.env, windowsHide: true, detached: process.platform !== "win32",
@@ -61,9 +70,12 @@ export function runCliProcess(file: string, args: string[], options: Options) {
     let finished = false;
     let exitedAt: number | undefined;
 
-    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    const lines = options.terminal === false ? undefined : createInterface({ input: child.stdout, crlfDelay: Infinity });
     let timer = setTimeout(() => stop(), options.timeoutMs);
-    lines.on("line", line => {
+    const abort = () => stop(new Error("Process stopped"));
+    options.signal?.addEventListener("abort", abort, { once: true });
+    child.once("spawn", () => { if (child.pid !== undefined) options.onPid?.(child.pid); });
+    lines?.on("line", line => {
       if (finished || outcome) return;
       outcome = terminalOutcome(line);
       if (outcome) {
@@ -76,7 +88,8 @@ export function runCliProcess(file: string, args: string[], options: Options) {
       finished = true;
       clearTimeout(timer);
       // Inherited pipes can stay open after the CLI itself has exited.
-      lines.close();
+      options.signal?.removeEventListener("abort", abort);
+      lines?.close();
       child.stdin.destroy();
       child.stdout.destroy();
       child.stderr.destroy();
@@ -93,18 +106,21 @@ export function runCliProcess(file: string, args: string[], options: Options) {
       finish(child.exitCode, !outcome && !error, error, cleanupFailed);
     }
 
-    function capture(chunks: Buffer[]) {
+    function capture(stream: "stdout" | "stderr", chunks: Buffer[]) {
       let bytes = 0;
       return (chunk: Buffer) => {
         if (finished) return;
         bytes += chunk.length;
         if (bytes > 32 * 1024 * 1024) stop(Error("CLI output exceeded 32 MiB per stream"));
-        else chunks.push(chunk);
+        else {
+          chunks.push(chunk);
+          options.onChunk?.(stream, chunk);
+        }
       };
     }
 
-    child.stdout.on("data", capture(stdout));
-    child.stderr.on("data", capture(stderr));
+    child.stdout.on("data", capture("stdout", stdout));
+    child.stderr.on("data", capture("stderr", stderr));
     child.once("exit", () => { exitedAt = Date.now(); });
     child.once("close", status => { if (!finished) finish(status, false); });
     child.once("error", stop);
