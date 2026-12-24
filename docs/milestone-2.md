@@ -26,9 +26,6 @@ The server can start processes and write to disk, so any web page the user visit
 - Listen on 127.0.0.1 only. Check the `Host` header, and the `Origin` header on every state-changing request.
 - Validate every body, param and query with Zod. Resolve and check repo paths. Never build shell strings from input.
 
-## Open points
-- `failed` has no way out in `packages/core`; add a human-only `retry` event (back to `ready`, attempts reset).
-
 ## Phase A API contract
 
 The backend is available at `http://127.0.0.1:4000/api`. The schemas and matching types below are exported by `@agent-team/shared`. Set `SERVER_PORT` or `WEB_ORIGIN` in `.env` when using different local ports. Browser writes must send the configured origin, which defaults to `http://localhost:3000`, and use JSON when sending a body. Server-side fetches that write must forward that origin explicitly. Every route uses an empty query schema. Routes with `EmptyRequest` accept an omitted body or `{}`.
