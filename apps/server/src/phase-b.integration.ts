@@ -108,16 +108,20 @@ async function ok(response: Response) {
   return data;
 }
 
-async function setup(idea: string) {
+async function setup(idea: string, leadCli: "claude" | "codex" | "cursor" = "claude") {
   const repoPath = join(dir, randomUUID().slice(0, 8));
   await mkdir(repoPath);
   await git(repoPath, "init", "--initial-branch=main");
   await writeFile(join(repoPath, "AGENTS.md"), "Original instructions\n");
   await writeFile(join(repoPath, "package.json"), JSON.stringify({ scripts: { test: "node check.cjs" } }));
   await writeFile(join(repoPath, "check.cjs"), 'const fs = require("node:fs"); if (fs.readFileSync("one.txt", "utf8") !== "PASS") process.exit(1);');
+  if (leadCli === "cursor") {
+    await mkdir(join(repoPath, ".cursor"));
+    await writeFile(join(repoPath, ".cursor", "cli.json"), '{"settings":"original"}');
+  }
   await git(repoPath, "add", ".");
   await git(repoPath, "commit", "-m", "test: initialize");
-  const project = ProjectSummary.parse(await ok(await call("/projects", { name: idea, idea, repoMode: "existing", repoPath })));
+  const project = ProjectSummary.parse(await ok(await call("/projects", { name: idea, idea, repoMode: "existing", repoPath, leadCli })));
   projectIds.push(project.id);
   return { project, repoPath, route: "/projects/" + project.id };
 }
@@ -144,6 +148,16 @@ async function approvedPlan(idea: string) {
 async function approve(route: string, task: TaskView) {
   return call(route + "/tasks/" + task.id + "/approve", {});
 }
+
+it.each(["codex", "cursor"] as const)("accepts a plan from the read-only %s Lead", async leadCli => {
+  const { route, repoPath } = await setup("plan", leadCli);
+  await vi.waitFor(async () => expect((await detail(route)).phase).toBe("plan_review"), { timeout: 20_000, interval: 150 });
+  expect((await detail(route)).tasks.map(task => task.specId)).toEqual(["one"]);
+  if (leadCli === "cursor") {
+    expect(await readFile(join(repoPath, ".cursor", "cli.json"), "utf8")).toBe('{"settings":"original"}');
+    expect(await git(repoPath, "status", "--porcelain")).toBe("");
+  }
+});
 
 it("drives two dependent tasks through human merge and excludes generated files", async () => {
   const { route, repoPath } = await approvedPlan("dependent");

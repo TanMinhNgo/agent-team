@@ -25,6 +25,8 @@ Explain things to the user in Vietnamese. Code, identifiers, comments and commit
 - 3-layer rules (global → role → project) are merged into `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` inside each worktree.
 - One git worktree + branch per task, short path such as `C:\agw\<taskId>`.
 - **Never** use `--dangerously-skip-permissions` or `--yolo`. Permissions come from `config/roles.yaml` per role.
+- Codex uses its OS sandbox for write restrictions and runs with network access disabled. Its shell remains available for file inspection. Bash commands listed in its prompt are instructions because the sandbox cannot enforce a per-command allowlist.
+- Cursor uses a temporary worktree-local `.cursor/cli.json`. Agent Team preserves the original and excludes the generated policy from commits.
 - **No LLM API calls.** Agents are invoked only via installed CLIs.
 
 ## Stack
@@ -74,13 +76,13 @@ on quota exhaustion `queue.pause()` then scheduled `resume()`; on boot reconcile
 |---|---|---|---|---|
 | Claude Code | `C:\Users\Admin\.local\bin\claude.exe` | `-p` | `--output-format stream-json --verbose` | `--resume <id>` |
 | Codex | `C:\Users\Admin\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe` | `exec` | `--json` | `exec resume` |
-| Cursor | `C:\Users\Admin\AppData\Local\cursor-agent\agent.ps1` | `-p --force` | `--output-format stream-json` | `--resume <id>` |
+| Cursor | `C:\Users\Admin\AppData\Local\cursor-agent\agent.ps1` | `-p --trust` | `--output-format stream-json` | `--resume <id>` |
 | Antigravity | `C:\Users\Admin\AppData\Local\agy\bin\agy.exe` | `-p` | `--output-format stream-json` | `--conversation <id>` |
 
 Known traps:
 - Cursor `agent` is a **PowerShell script**: spawn `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <abs path> ...`. Always resolve absolute paths (the name `agent` is generic). Hooks imported from Claude Code can silently block every tool call — watch for `rejected` events.
 - `agy`: a soft permission denial can exit 0 with a SUCCESS result, empty response, and nonempty denied_actions. Treat that outcome as rejected. In the spike prompt, require file tools and allow only npm test in the shell. It may print nothing when stdout is not a TTY → fall back to `node-pty` (`@lydell/node-pty` has Windows prebuilds; add it only if needed).
-- `agy` headless waits for global MCP servers, which can open OAuth browser tabs. Set `HOME` and `USERPROFILE` for the child to a temporary profile with an empty MCP config.
+- `agy` headless waits for global MCP servers, which can open OAuth browser tabs. The child uses an isolated persistent profile with an empty MCP config. Run one Antigravity job at a time per profile and use distinct profiles for separate server instances.
 - `codex` can emit `turn.completed` while inherited pipes stay open. Use `--ignore-user-config` with `-c windows.sandbox="elevated"` to preserve Windows workspace writes, and allow a short grace period before terminating the process tree.
 - Long prompts go through stdin or a file, never argv (Windows quoting).
 

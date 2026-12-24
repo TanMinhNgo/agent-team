@@ -78,6 +78,16 @@ function parseRecord(record: Record<string, unknown> | undefined, line: string):
       }
     }
     const tools = asRecord(record.tool_call);
+    if (record.event === "step_update" || record.type === "step_update") {
+      const step = asRecord(record.step_update) ?? asRecord(record.step) ?? record;
+      const name = step.tool_name;
+      if (step.step_type === "tool" && typeof name === "string" && name.trim()) {
+        return AgentEvent.parse({ type: "tool", name, payload: step.tool_info ?? step });
+      }
+      if (step.step_type === "agent_response" && typeof step.text_delta === "string") {
+        return { type: "message", text: step.text_delta };
+      }
+    }
     if (record.type === "tool_call" && tools && Object.keys(tools).length) {
       return AgentEvent.parse({ type: "tool", name: Object.keys(tools)[0], payload: tools });
     }

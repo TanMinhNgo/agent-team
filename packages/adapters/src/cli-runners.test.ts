@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { agentRunners, childEnvironment, cliArgs } from "./cli-runners.js";
-import { permissionArgs, UnsupportedPermissions } from "./permissions.js";
+import { cursorPermissions, permissionArgs, UnsupportedPermissions } from "./permissions.js";
 
 it("passes an explicit environment allowlist to child processes", () => {
   expect(childEnvironment({ Path: "tools", SystemRoot: "system", DATABASE_URL: "secret",
@@ -20,13 +20,24 @@ it("limits Claude tool exposure and strips shell and write rules from read-only 
   expect(() => permissionArgs("claude", ["Bash(npm test; git push)"], false)).toThrow(UnsupportedPermissions);
 });
 
-it("fails closed when the CLI cannot enforce the role", () => {
-  expect(() => permissionArgs("codex", ["Read", "Edit", "Write", "Bash(npm test:*)"], false))
-    .toThrow(UnsupportedPermissions);
-  for (const cli of ["cursor", "agy"] as const) {
-    expect(() => permissionArgs(cli, ["Read", "Edit", "Write"], false)).toThrow(UnsupportedPermissions);
-    expect(permissionArgs(cli, ["Read", "Grep", "Glob"], true)).toContain("--sandbox");
-  }
+it("maps the shipped Codex, Cursor and Antigravity work roles", () => {
+  const dev = ["Read", "Edit", "Write", "Bash(npm test:*)"];
+  const writable = permissionArgs("codex", dev, false);
+  expect(writable).toContain('sandbox_mode="workspace-write"');
+  expect(writable).toContain("sandbox_workspace_write.network_access=false");
+  expect(writable).not.toContain("features.shell_tool=false");
+  expect(permissionArgs("codex", dev, true)).toContain('sandbox_mode="read-only"');
+  const qa = ["Read", "Grep", "Glob", "Bash(npm test:*)"];
+  expect(permissionArgs("cursor", qa, false)).toEqual(["--trust"]);
+  expect(cursorPermissions(qa, false).permissions).toMatchObject({ allow: ["Read(**)", "Shell(npm test)"], deny: ["Read(.env*)", "Write(**)"] });
+  expect(cursorPermissions(dev, false).permissions.allow).toContain("Write(**)");
+  expect(permissionArgs("cursor", qa, true)).toEqual(["--mode", "ask", "--trust"]);
+  expect(cursorPermissions(dev, true).permissions.deny).toContain("Shell(*)");
+  const agy = permissionArgs("agy", ["Read", "Edit", "Write", "Bash(docker compose:*)"], false);
+  expect(agy.slice(0, 3)).toEqual(["--mode", "accept-edits", "--sandbox"]);
+  expect(JSON.parse(agy.at(-1)!)).toEqual({ permissions: { allow: ["command(docker compose)"] } });
+  expect(permissionArgs("agy", dev, true)).toContain("plan");
+  expect(() => permissionArgs("codex", ["UnknownTool"], false, "dev-be")).toThrow(/UnknownTool.*dev-be/);
 });
 
 it("uses stdin and keeps session identifiers out of option parsing", () => {
@@ -52,10 +63,72 @@ it.runIf(process.platform === "win32")("falls back to a PTY when fake Antigravit
       } }));
     `);
     vi.stubEnv("AGY_CLI_PATH", file);
+    vi.stubEnv("AGY_PROFILE_DIR", join(dir, "profile"));
     const stream = agentRunners.agy.run({ cwd: dir, prompt: "Inspect", readOnly: true,
       allowedTools: ["Read", "Grep", "Glob"], timeoutMs: 10_000 });
     expect(await stream.next()).toMatchObject({ done: false, value: { type: "result", payload: { response: "PTY was used" } } });
     expect(await stream.next()).toMatchObject({ done: true, value: { exitCode: 0, errorKind: undefined } });
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}, 20_000);
+
+it.each([true, false])("scopes the Cursor policy to one run (original config: %s)", async original => {
+  const dir = await mkdtemp(join(tmpdir(), "agent-team-cursor-"));
+  try {
+    const cursor = join(dir, ".cursor");
+    const config = join(cursor, "cli.json");
+    const source = '{ "permissions": {"allow":["Shell(custom)"]} }\r\n';
+    if (original) {
+      await mkdir(cursor);
+      await writeFile(config, source);
+    }
+    const fake = join(dir, "agent.mjs");
+    await writeFile(fake, `
+      import { readFileSync } from 'node:fs';
+      const chunks = [];
+      for await (const chunk of process.stdin) chunks.push(chunk);
+      const policy = JSON.parse(readFileSync('.cursor/cli.json', 'utf8'));
+      const allowed = policy.permissions.allow.includes('Shell(npm test)') &&
+        /only shell commands allowed are "npm test"/.test(Buffer.concat(chunks).toString());
+      console.log(JSON.stringify({ type: 'result', is_error: !allowed, result: 'checked' }));
+    `);
+    vi.stubEnv("CURSOR_CLI_PATH", fake);
+    const stream = agentRunners.cursor.run({ cwd: dir, prompt: "Inspect", role: "qa",
+      allowedTools: ["Read", "Bash(npm test:*)"] });
+    expect(await stream.next()).toMatchObject({ value: { type: "result" } });
+    expect(await stream.next()).toMatchObject({ done: true, value: { exitCode: 0 } });
+    if (original) expect(await readFile(config, "utf8")).toBe(source);
+    else await expect(readFile(config)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}, 20_000);
+
+it("retains an isolated Antigravity profile for session resume", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agent-team-agy-resume-"));
+  try {
+    const fake = join(dir, "agent.mjs");
+    await writeFile(fake, `
+      import { existsSync, writeFileSync } from 'node:fs';
+      import { join } from 'node:path';
+      const session = join(process.env.HOME, 'session');
+      const resumed = process.argv.includes('--conversation');
+      const good = !resumed || (existsSync(session) && process.argv.includes('test-session'));
+      writeFileSync(session, 'session');
+      console.log(JSON.stringify({ event: 'init', conversation_id: 'test-session' }));
+      console.log(JSON.stringify({ event: 'result', result: { status: good ? 'SUCCESS' : 'ERROR' } }));
+    `);
+    vi.stubEnv("AGY_CLI_PATH", fake);
+    for (const sessionId of [undefined, "test-session"]) {
+      const stream = agentRunners.agy.run({ cwd: dir, prompt: "Work", sessionId, agyProfileDir: join(dir, "profile"),
+        allowedTools: ["Read", "Edit", "Write", "Bash(npm test:*)"] });
+      expect(await stream.next()).toMatchObject({ value: { type: "session", sessionId: "test-session" } });
+      expect(await stream.next()).toMatchObject({ value: { type: "result" } });
+      expect(await stream.next()).toMatchObject({ done: true, value: { exitCode: 0, errorKind: undefined } });
+    }
   } finally {
     vi.unstubAllEnvs();
     await rm(dir, { recursive: true, force: true, maxRetries: 3 });

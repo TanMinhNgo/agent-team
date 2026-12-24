@@ -19,7 +19,8 @@ it.each([
   const result = await runCliProcess(process.execPath, ["-e", fakeCli], {
     cwd: process.cwd(), env: process.env, input: "", timeoutMs: 1500, graceMs: 100,
   });
-  expect(result.error ?? result.cleanupFailed).toBeFalsy();
+  expect(result.error).toBeUndefined();
+  expect(outcome === "success" ? result.processAlive : result.cleanupFailed).toBeFalsy();
   expect(result.outcome).toBe(outcome);
   expect(result.timedOut).toBe(timedOut);
   const descendant = Number(result.stdout.toString().split("\n")[0]);

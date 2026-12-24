@@ -26,6 +26,9 @@ const schedulable = ["ready", "changes_requested"] as const;
 
 export type ExecutionOptions = {
   worktreeRoot: string;
+  agyProfileDir?: string;
+  workTimeoutMs?: number;
+  readTimeoutMs?: number;
   logs: string;
   prefix: string;
   pollMs?: number;
@@ -57,7 +60,8 @@ export class Execution implements PhaseExecutionPort {
     this.bus = bus;
     this.settings = settings;
     this.projectsService = service;
-    this.pipeline = new RunPipeline(db, settings, bus, new Workspace(this.options.worktreeRoot), this.options.runners);
+    this.pipeline = new RunPipeline(db, settings, bus, new Workspace(this.options.worktreeRoot), this.options.runners,
+      { ...this.options, agyProfileDir: this.options.agyProfileDir ?? join(this.options.worktreeRoot, "agy-profile") });
     await mkdir(this.options.logs, { recursive: true });
     const lease = await db.$client.connect();
     try {
@@ -87,7 +91,7 @@ export class Execution implements PhaseExecutionPort {
         defaultJobOptions: { removeOnComplete: true, removeOnFail: true },
       });
       const worker = new Worker(queueName, job => this.process(job.id!), {
-        prefix, connection, concurrency: name === "verify" ? 2 : concurrency[name],
+        prefix, connection, concurrency: name === "verify" ? 2 : name === "agy" ? 1 : concurrency[name],
       });
       queue.on("error", error => this.reportError(name, error));
       worker.on("error", error => this.reportError(name, error));
@@ -192,7 +196,7 @@ export class Execution implements PhaseExecutionPort {
     ]);
     const held = new Set(quotas.map(row => row.cli));
     await Promise.all(CliKind.options.map(async cli => {
-      this.workers.get(cli)!.concurrency = settings.concurrency[cli];
+      this.workers.get(cli)!.concurrency = cli === "agy" ? 1 : settings.concurrency[cli];
       const queue = this.queues.get(cli)!;
       const paused = await queue.isPaused();
       if (held.has(cli) && !paused) await queue.pause();

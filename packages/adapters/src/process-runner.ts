@@ -77,6 +77,7 @@ export function runCliProcess(file: string, args: string[], options: Options) {
     timedOut: boolean;
     error?: Error;
     cleanupFailed?: boolean;
+    processAlive?: boolean;
   }>(resolve => {
     if (options.signal?.aborted) {
       resolve({ stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), status: null, outcome: undefined,
@@ -91,6 +92,7 @@ export function runCliProcess(file: string, args: string[], options: Options) {
     const stderr: Buffer[] = [];
     let outcome: ReturnType<typeof terminalOutcome>;
     let finished = false;
+    let settlingCleanup = false;
     let exitedAt: number | undefined;
 
     const lines = options.terminal === false ? undefined : createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -110,7 +112,7 @@ export function runCliProcess(file: string, args: string[], options: Options) {
       }
     });
 
-    function finish(status: number | null, timedOut: boolean, error?: Error, cleanupFailed?: boolean) {
+    function finish(status: number | null, timedOut: boolean, error?: Error, cleanupFailed?: boolean, processAlive?: boolean) {
       finished = true;
       clearTimeout(timer);
       clearTimeout(silence);
@@ -121,15 +123,28 @@ export function runCliProcess(file: string, args: string[], options: Options) {
       child.stdout.destroy();
       child.stderr.destroy();
       child.unref();
-      resolve({ stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr), status, outcome, timedOut, error, cleanupFailed });
+      resolve({ stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr), status, outcome, timedOut, error, cleanupFailed, processAlive });
     }
 
     function stop(error?: Error) {
-      if (finished) return;
+      if (finished || settlingCleanup) return;
       const cleanupFailed = child.pid !== undefined && !(exitedAt && process.platform === "win32"
         ? killExitedWindowsTree(child.pid, startedAt, exitedAt)
         : killProcessTree(child.pid));
       if (cleanupFailed && !exitedAt) child.kill("SIGKILL");
+      if (cleanupFailed && outcome === "success" && !error) {
+        settlingCleanup = true;
+        // A Windows process may exit while taskkill is resolving its PID.
+        setTimeout(() => {
+          const alive = !exitedAt && child.pid !== undefined && isAlive(child.pid);
+          const message = Buffer.from("Warning: could not confirm CLI process-tree cleanup after terminal success.\n");
+          stderr.push(message);
+          try { options.onChunk?.("stderr", message); } catch { console.warn(message.toString().trim()); }
+          if (!options.onChunk) console.warn(message.toString().trim());
+          finish(child.exitCode, false, undefined, true, alive);
+        }, 100);
+        return;
+      }
       finish(child.exitCode, !outcome && !error, error, cleanupFailed);
     }
 
@@ -150,13 +165,17 @@ export function runCliProcess(file: string, args: string[], options: Options) {
     child.stdout.on("data", capture("stdout", stdout));
     child.stderr.on("data", capture("stderr", stderr));
     child.once("exit", () => { exitedAt = Date.now(); });
-    child.once("close", status => { if (!finished) finish(status, false); });
+    child.once("close", status => { if (!finished && !settlingCleanup) finish(status, false); });
     child.once("error", stop);
     child.stdin.on("error", (error: NodeJS.ErrnoException) => {
       if (error.code !== "EPIPE" && error.code !== "ERR_STREAM_DESTROYED") stop(error);
     });
     child.stdin.end(options.input);
   });
+}
+
+function isAlive(pid: number) {
+  try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
 type Pty = {
@@ -217,7 +236,12 @@ export function runCliPty(file: string, args: string[], options: Options): Retur
     }
     function stop(error?: Error) {
       if (finished) return;
-      if (!killProcessTree(child.pid)) child.kill();
+      if (!killProcessTree(child.pid)) {
+        try { child.kill(); } catch (cleanupError) {
+          if (outcome !== "success" || isAlive(child.pid)) error ??= Error(String(cleanupError));
+          else console.warn("Could not confirm PTY cleanup after terminal success", child.pid);
+        }
+      }
       finish(null, !outcome && !error, error);
     }
     try {

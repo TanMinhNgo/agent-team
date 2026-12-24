@@ -43,6 +43,7 @@ export class RunPipeline {
     private readonly bus: ProjectEvents,
     readonly workspace: Workspace,
     private readonly runners: Readonly<Record<CliKind, AgentRunner>> = agentRunners,
+    private readonly execution: { agyProfileDir?: string; workTimeoutMs?: number; readTimeoutMs?: number } = {},
   ) {}
 
   async execute(run: RunRow, project: ProjectRow, task: TaskRow | undefined, signal: AbortSignal): Promise<StageResult> {
@@ -82,7 +83,8 @@ export class RunPipeline {
     const agent = async (request: RunRequest) => {
       let resultText: string | undefined;
       let lastMessage = "";
-      const stream = this.runners[run.cli].run({ ...request, ...processOptions });
+      const stream = this.runners[run.cli].run({ ...request, ...processOptions, agyProfileDir: this.execution.agyProfileDir,
+        timeoutMs: request.readOnly ? this.execution.readTimeoutMs : this.execution.workTimeoutMs });
       let outcome: RunOutcome;
       try {
         while (true) {
@@ -93,7 +95,7 @@ export class RunPipeline {
           }
           const event = item.value;
           if (event.type === "message") lastMessage = event.text;
-          resultText = responseText(event) ?? resultText;
+          if (run.cli !== "codex") resultText = responseText(event) ?? resultText;
           if (event.type === "error") appendFileSync(log + ".stderr", "\n" + event.message + "\n");
           await record(event);
         }
@@ -110,20 +112,23 @@ export class RunPipeline {
       const files = (await git(project.repoPath, "ls-tree", "-r", "--name-only", "refs/heads/" + project.baseBranch)).slice(0, 8000);
       const prompt = leadPrompt({ idea: project.idea, constraints: project.constraints, limits: project.limits },
         settings.roles, ruleText(layers), files);
-      let correction = "";
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const { outcome, output } = await agent({ cwd: project.repoPath, prompt: prompt + correction,
-          readOnly: true, allowedTools: leadTools });
-        if (outcome.errorKind) return failed(outcome);
-        try {
-          return { ...outcome, plan: parsePlan(output, settings.roles), note: "Lead đã lập kế hoạch." };
-        } catch (error) {
-          const details = error instanceof Error ? error.message.slice(0, 4000) : "Invalid JSON";
-          appendFileSync(log + ".stderr", "\n" + details + "\n");
-          correction = "\nThe previous output failed validation. Return a corrected plan. Validation errors:\n" + details;
+      const draft = async (cwd: string): Promise<StageResult> => {
+        let correction = "";
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const { outcome, output } = await agent({ cwd, prompt: prompt + correction,
+            role: "lead", readOnly: true, allowedTools: leadTools });
+          if (outcome.errorKind) return failed(outcome);
+          try {
+            return { ...outcome, plan: parsePlan(output, settings.roles), note: "Lead đã lập kế hoạch." };
+          } catch (error) {
+            const details = error instanceof Error ? error.message.slice(0, 4000) : "Invalid JSON";
+            appendFileSync(log + ".stderr", "\n" + details + "\n");
+            correction = "\nThe previous output failed validation. Return a corrected plan. Validation errors:\n" + details;
+          }
         }
-      }
-      return { exitCode: null, errorKind: "invalid_plan", note: "Lead trả về kế hoạch không hợp lệ sau hai lần. Hãy yêu cầu lập lại kế hoạch." };
+        return { exitCode: null, errorKind: "invalid_plan", note: "Lead trả về kế hoạch không hợp lệ sau hai lần. Hãy yêu cầu lập lại kế hoạch." };
+      };
+      return run.cli === "cursor" ? this.workspace.inDetachedWorktree(project, run, draft) : draft(project.repoPath);
     }
     if (!task) throw Error("Task run has no task");
     const { path, branch } = await this.workspace.open(project, task);
@@ -161,7 +166,7 @@ export class RunPipeline {
       let output: string;
       try {
         await this.workspace.rules(task, layers);
-        ({ outcome, output } = await agent({ cwd: path, prompt, sessionId, allowedTools: role.allowedTools }));
+        ({ outcome, output } = await agent({ cwd: path, prompt, sessionId, role: task.role, allowedTools: role.allowedTools }));
       } finally {
         await this.workspace.clearRules(task);
       }
@@ -183,7 +188,7 @@ export class RunPipeline {
     if (await this.workspace.head(task) !== task.candidateSha) throw Error("Candidate branch changed after verification");
     const { diff } = await changedFiles(path, project.baseBranch);
     const { outcome, output } = await agent({ cwd: path, prompt: reviewPrompt(task, diff, ruleText(layers)),
-      sessionId, allowedTools: leadTools, readOnly: true });
+      sessionId, role: "lead", allowedTools: leadTools, readOnly: true });
     if (outcome.errorKind) return failed(outcome);
     let pass = false;
     let invalid = false;

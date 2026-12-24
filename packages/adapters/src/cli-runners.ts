@@ -1,9 +1,10 @@
-import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, isAbsolute, join, normalize } from "node:path";
 import type { AgentEvent, CliKind } from "@agent-team/shared";
-import type { AgentRunner, RunErrorKind, RunOutcome, RunRequest } from "./agent-runner.js";
-import { permissionArgs, UnsupportedPermissions } from "./permissions.js";
+import { READ_TIMEOUT_MS, WORK_TIMEOUT_MS, type AgentRunner, type RunErrorKind, type RunOutcome, type RunRequest } from "./agent-runner.js";
+import { installCursorPolicy } from "./cursor-policy.js";
+import { permissionArgs, shellCommands, UnsupportedPermissions } from "./permissions.js";
 import { runCliProcess, runCliPty } from "./process-runner.js";
 import { StreamParser } from "./stream-parser.js";
 
@@ -44,7 +45,7 @@ function invocation(cli: CliKind, env: NodeJS.ProcessEnv): [string, ...string[]]
 export function cliArgs(cli: CliKind, request: RunRequest) {
   const { sessionId } = request;
   if (sessionId && (!/^[\w.-]{1,200}$/.test(sessionId) || sessionId.startsWith("-"))) throw Error("Invalid CLI session ID");
-  const policy = permissionArgs(cli, request.allowedTools, request.readOnly ?? false);
+  const policy = permissionArgs(cli, request.allowedTools, request.readOnly ?? false, request.role);
   const stream = ["--output-format", "stream-json"];
   switch (cli) {
     case "claude":
@@ -61,26 +62,51 @@ export function cliArgs(cli: CliKind, request: RunRequest) {
 }
 
 const quota = /quota (?:exhausted|exceeded)|(?:rate|usage|daily|weekly|session)[ _-]limit(?:[ _-](?:reached|exceeded|error))?|too many requests|hit your limit|resource_exhausted/i;
+const agyProfiles = new Set<string>();
 
 class CliRunner implements AgentRunner {
   constructor(readonly cli: CliKind) {}
 
   async *run(request: RunRequest): AsyncGenerator<AgentEvent, RunOutcome> {
     let profile: string | undefined;
+    let restoreCursor: (() => void) | undefined;
     const abort = new AbortController();
     try {
       const args = cliArgs(this.cli, request);
       const env = childEnvironment();
       const [file, ...prefix] = invocation(this.cli, env);
-      let input = request.prompt + "\n";
+      const commands = shellCommands(request.allowedTools);
+      const prompt = request.readOnly ? request.prompt : request.prompt + "\n\n" +
+        "Use file tools to read and write as permitted by your role. " +
+        "The only shell commands allowed are " + (commands.length ? commands.map(command => JSON.stringify(command)).join(", ") : "none") + ".";
+      let input = prompt + "\n";
+      if (this.cli === "cursor") restoreCursor = installCursorPolicy(request);
       if (this.cli === "agy") {
-        profile = mkdtempSync(join(tmpdir(), "agent-team-agy-"));
-        const dir = join(profile, ".gemini", "config");
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, "mcp_config.json"), '{"mcpServers":{}}');
-        for (const key of Object.keys(env)) if (/^(HOME|USERPROFILE|APPDATA|LOCALAPPDATA)$/i.test(key)) delete env[key];
-        Object.assign(env, { HOME: profile, USERPROFILE: profile, APPDATA: profile, LOCALAPPDATA: profile });
-        input = JSON.stringify({ event: "user", message: { content: request.prompt } }) + "\n";
+        const configured = request.agyProfileDir ?? process.env.AGY_PROFILE_DIR ??
+          join(process.env.AGENT_WORKTREE_ROOT ?? (windows ? "C:\\agw" : join(tmpdir(), "agw")), "agy-profile");
+        if (!isAbsolute(configured)) throw Error("AGY_PROFILE_DIR must be an absolute path");
+        mkdirSync(configured, { recursive: true, mode: 0o700 });
+        const actual = realpathSync(configured);
+        const profileKey = (path: string) => windows ? normalize(path).toLowerCase() : normalize(path);
+        if (profileKey(actual) === profileKey(realpathSync(homedir()))) throw Error("AGY_PROFILE_DIR must be an isolated directory");
+        const key = profileKey(actual);
+        if (agyProfiles.has(key)) throw Error("The Antigravity profile already has an active run");
+        agyProfiles.add(key);
+        profile = key;
+        let dir = actual;
+        for (const name of [".gemini", "config"]) {
+          dir = join(dir, name);
+          const entry = lstatSync(dir, { throwIfNoEntry: false });
+          if (entry && !entry.isDirectory()) throw Error("Invalid Antigravity profile configuration directory");
+          if (!entry) mkdirSync(dir);
+        }
+        const config = join(dir, "mcp_config.json");
+        const entry = lstatSync(config, { throwIfNoEntry: false });
+        if (entry && (!entry.isFile() || entry.nlink !== 1)) throw Error("Invalid Antigravity MCP configuration file");
+        writeFileSync(config, '{"mcpServers":{}}');
+        for (const key of Object.keys(env)) if (/^(HOME|USERPROFILE|APPDATA|LOCALAPPDATA|HOMEDRIVE|HOMEPATH)$/i.test(key)) delete env[key];
+        Object.assign(env, { HOME: actual, USERPROFILE: actual, APPDATA: actual, LOCALAPPDATA: actual });
+        input = JSON.stringify({ event: "user", message: { content: prompt } }) + "\n";
       }
       const parser = new StreamParser();
       const pending: AgentEvent[] = [];
@@ -97,7 +123,7 @@ class CliRunner implements AgentRunner {
         wake?.();
       };
       const signal = request.signal ? AbortSignal.any([request.signal, abort.signal]) : abort.signal;
-      const timeoutMs = request.timeoutMs ?? 300_000;
+      const timeoutMs = request.timeoutMs ?? (request.readOnly ? READ_TIMEOUT_MS : WORK_TIMEOUT_MS);
       const started = Date.now();
       const options: Parameters<typeof runCliProcess>[2] = {
         cwd: request.cwd, env, input, timeoutMs, silenceMs: this.cli === "agy" && windows ? 10_000 : undefined,
@@ -122,7 +148,7 @@ class CliRunner implements AgentRunner {
         else if (quota.test(errorMessage) || (!result.outcome || result.outcome === "failure") && quota.test(stderr)) errorKind = "quota";
         else if (rejected || this.cli === "agy" && /tool.*(?:denied|not allowed|requires approval)/i.test(stderr)) errorKind = "permissions";
         else if (result.timedOut) errorKind = "timeout";
-        else if (result.error || result.cleanupFailed || errorMessage || result.outcome !== "success" ||
+        else if (result.error || result.processAlive || errorMessage || result.outcome !== "success" ||
           result.status !== null && result.status !== 0) errorKind = "process";
         completed = { exitCode: result.status, errorKind };
         wake?.();
@@ -145,7 +171,10 @@ class CliRunner implements AgentRunner {
       yield { type: "error", message: error instanceof Error ? error.message : String(error) };
       return { exitCode: null, errorKind: error instanceof UnsupportedPermissions ? "permissions" : "process" };
     } finally {
-      if (profile) rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+      if (profile) agyProfiles.delete(profile);
+      if (restoreCursor) {
+        try { restoreCursor(); } catch (error) { console.warn("Could not restore Cursor settings", error); }
+      }
     }
   }
 }

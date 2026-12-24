@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -29,12 +29,17 @@ it("preserves repo rules and commits only task changes", async () => {
   await workspace.rules(task, { global: "Global", role: "Role", project: "Project" });
   expect(await readFile(join(path, "AGENTS.md"), "utf8")).toMatch(/Project instructions\r?\n\n\nGlobal\n\nRole\n\nProject/);
   await writeFile(join(path, "example.txt"), "Updated\n");
+  for (const gitPath of ["node_modules", "nested/node_modules", ".cursor"]) {
+    await mkdir(join(path, gitPath), { recursive: true });
+    await writeFile(join(path, gitPath, gitPath === ".cursor" ? "cli.json" : "dependency.js"), "Generated");
+  }
   await workspace.clearRules(task);
   const head = await workspace.commit(task, start);
   expect(await workspace.merge(repo, task, head, async () => true)).toBe(head);
   expect((await git(repo.repoPath, "ls-tree", "--name-only", "HEAD")).trim().split(/\r?\n/))
     .toEqual(["AGENTS.md", "example.txt"]);
   expect(await readFile(join(repo.repoPath, "AGENTS.md"), "utf8")).toMatch(/^Project instructions\r?\n$/);
+  await rm(join(path, ".cursor", "cli.json"));
   await workspace.remove(repo, task);
   expect(await git(repo.repoPath, "worktree", "list")).not.toContain(task.id);
 }, 20_000);

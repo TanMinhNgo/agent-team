@@ -10,6 +10,8 @@ const app = await createApp({
   db, webOrigin: env.WEB_ORIGIN, configDir: join(rootPath, "config"), redisUrl: env.REDIS_URL,
   executionOptions: {
     worktreeRoot: env.AGENT_WORKTREE_ROOT ?? (process.platform === "win32" ? "C:\\agw" : join(tmpdir(), "agw")),
+    agyProfileDir: env.AGY_PROFILE_DIR,
+    workTimeoutMs: env.AGENT_WORK_TIMEOUT_MS, readTimeoutMs: env.AGENT_READ_TIMEOUT_MS,
     logs: join(rootPath, "logs"), prefix: env.AGENT_BULLMQ_PREFIX,
   },
 });

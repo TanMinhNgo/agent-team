@@ -3,14 +3,14 @@ import { existsSync } from "node:fs";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { childEnvironment } from "@agent-team/adapters";
+import { childEnvironment, cursorConfig, cursorRecoveryFiles, restoreCursorPolicy } from "@agent-team/adapters";
 import { ApiError } from "./http.js";
 
 const exec = promisify(execFile);
 const ruleFiles = ["CLAUDE.md", "AGENTS.md", "GEMINI.md"];
-const excluded = [...ruleFiles, ".agent-tasks", ".env", ".env.local"]
-  .map(path => ":(top,exclude,icase)" + path);
-excluded.push(":(exclude,glob,icase)**/node_modules/**");
+const reserved = [...ruleFiles, ".agent-tasks", ".env", ".env.local", cursorConfig, ...cursorRecoveryFiles];
+const dependencies = ":(glob,icase)**/node_modules/**";
+const excluded = [...reserved.map(path => ":(top,exclude,icase)" + path), ":(exclude,glob,icase)**/node_modules/**"];
 const conflict = (message: string) => new ApiError(409, "CONFLICT", message);
 
 type Repo = { repoPath: string; baseBranch: string; repoMode: "existing" | "new" };
@@ -87,7 +87,25 @@ export class Workspace {
     const marker = (await git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")).trim();
     const expected = (await git(repo.repoPath, "rev-parse", "--path-format=absolute", "--git-common-dir")).trim();
     if (marker !== expected) throw conflict("Worktree không thuộc kho Git của dự án.");
+    if ((await entry(join(path, ".cursor")))?.isDirectory() &&
+      (await Promise.all(cursorRecoveryFiles.map(file => entry(join(path, file))))).some(Boolean)) {
+      if ((await git(path, "ls-files", "--", ...cursorRecoveryFiles.map(file => ":(icase)" + file))).trim()) {
+        throw conflict("Kho Git đang theo dõi tệp khôi phục dành riêng cho Cursor.");
+      }
+      restoreCursorPolicy(path);
+    }
     return { path, branch };
+  }
+
+  async inDetachedWorktree<T>(repo: Repo, run: Task, execute: (cwd: string) => Promise<T>) {
+    const cwd = this.path(run);
+    await mkdir(this.root, { recursive: true });
+    await git(repo.repoPath, "worktree", "add", "--detach", cwd, base(repo));
+    try {
+      return await execute(cwd);
+    } finally {
+      await git(repo.repoPath, "worktree", "remove", cwd).catch(error => console.warn("Cannot remove Lead worktree", error));
+    }
   }
 
   async handoff(task: Task, name: "brief.md" | "result.json" | "review.md", content: string) {
@@ -162,8 +180,8 @@ export class Workspace {
     // The base may already contain this task after a process crash between Git and PostgreSQL.
     if (start === head && head === verifiedHead) return head;
     if (head !== verifiedHead) throw conflict("Worktree đã thay đổi sau lần duyệt. Hãy yêu cầu kiểm tra lại.");
-    const reserved = [".agent-tasks", ".env", ".env.local", ...ruleFiles].map(name => ":(icase)" + name);
-    if ((await git(cwd, "log", "--format=%H", "--full-history", start + ".." + head, "--", ...reserved)).trim()) {
+    const protectedPaths = [...reserved.map(name => ":(icase)" + name), dependencies];
+    if ((await git(cwd, "log", "--format=%H", "--full-history", start + ".." + head, "--", ...protectedPaths)).trim()) {
       throw conflict("Lịch sử tác vụ chứa tệp hướng dẫn, bàn giao hoặc cấu hình cục bộ. Hãy kiểm tra worktree.");
     }
     if ((await git(cwd, "status", "--porcelain", "--untracked-files=no")).trim()) {
@@ -216,6 +234,12 @@ export class Workspace {
         await rm(join(dir, name), { force: true });
       }
     }
-    await git(repo.repoPath, "worktree", "remove", cwd);
+    const excludes = cwd + ".remove-ignore";
+    await writeFile(excludes, "node_modules/\n", { flag: "wx" });
+    try {
+      await git(repo.repoPath, "-c", "core.excludesFile=" + excludes, "worktree", "remove", cwd);
+    } finally {
+      await rm(excludes, { force: true });
+    }
   }
 }

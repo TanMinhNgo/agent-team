@@ -1,6 +1,13 @@
 import { it, expect } from "vitest";
 import { StreamParser, parseEvents, parseLine } from "./stream-parser.js";
 
+it("maps Antigravity tool steps and response deltas", () => {
+  expect(parseLine('{"event":"step_update","step_type":"tool","tool_name":"read_file","tool_info":{"path":"README.md"}}'))
+    .toEqual({ type: "tool", name: "read_file", payload: { path: "README.md" } });
+  expect(parseLine('{"event":"step_update","step_type":"agent_response","text_delta":"Done"}'))
+    .toEqual({ type: "message", text: "Done" });
+});
+
 it("expands Claude assistant text and tool calls in the same record", () => {
   const tool = { type: "tool_use", name: "Read", input: { file_path: "README.md" } };
   const line = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Checking" }, tool] } });

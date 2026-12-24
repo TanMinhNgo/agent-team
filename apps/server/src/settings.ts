@@ -96,7 +96,7 @@ export class SettingsService {
       const matching = counts?.filter(row => cli === "verify" ? row.kind === "verify" : row.kind !== "verify" && row.cli === cli) ?? [];
       const total = (status: "running" | "queued" | "paused") =>
         matching.filter(row => row.status === status).reduce((sum, row) => sum + row.total, 0);
-      return { cli, capacity: cli === "verify" ? 2 : concurrency[cli], running: total("running"),
+      return { cli, capacity: cli === "verify" ? 2 : cli === "agy" ? 1 : concurrency[cli], running: total("running"),
         waiting: total("queued"), paused: total("paused") };
     });
     return { postgres: counts ? "up" : "down", redis, queues };
