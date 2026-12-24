@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { clock, logLine, took } from "./view";
+
+const ts = new Date(2026, 0, 2, 9, 5).toISOString();
+
+describe("view helpers", () => {
+  it("shows the date only for other days", () => {
+    expect(clock(ts, new Date(2026, 0, 2, 20))).toBe("09:05");
+    expect(clock(ts, new Date(2026, 0, 3))).toBe("02/01 09:05");
+  });
+
+  it("formats run duration and leaves active runs blank", () => {
+    expect(took({ startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:42Z" })).toBe("42 giây");
+    expect(took({ startedAt: "2026-01-01T00:00:00Z", finishedAt: null })).toBe("");
+  });
+
+  it.each([
+    [{ type: "tool", name: "command_execution", payload: { command: "npm test" } }, "bash", "npm test"],
+    [{ type: "tool", name: "Edit", payload: {} }, "edit", "Edit"],
+    [{ type: "rejected", reason: "denied" }, "error", "denied"],
+    [{ kind: "read", text: "brief.md" }, "read", "brief.md"],
+    [{ something: "new" }, "system", "something"],
+    [null, "system", ""],
+  ])("maps %j", (payload, kind, text) => {
+    const line = logLine(ts, payload);
+    expect(line.kind).toBe(kind);
+    expect(line.text).toContain(text);
+  });
+});

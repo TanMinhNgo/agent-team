@@ -1,4 +1,4 @@
-import type { TaskStatus } from "./mock";
+import type { TaskStatus } from "@agent-team/shared";
 
 export type Tone = "off" | "green" | "amber" | "red" | "blue";
 type Meta = { label: string; tone: Tone; live?: boolean; hollow?: boolean };

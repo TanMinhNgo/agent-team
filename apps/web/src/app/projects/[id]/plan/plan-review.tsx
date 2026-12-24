@@ -2,7 +2,10 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { CliKind, type EditPlanTaskRequest, type StatusView } from "@agent-team/shared";
+import { useState } from "react";
+import { ActionError, LoadState } from "@/components/load-state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,30 +13,68 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { layoutDag } from "@/lib/dag-layout";
-import { CLIS, ROLES, type Cli, type Project, type Task, queues } from "@/lib/mock";
+import { api, useAction, useProject, useSettings, useStatus } from "@/lib/api";
 import { spring } from "@/lib/motion";
 import { checkPlan } from "@/lib/plan-checks";
 import { cn } from "@/lib/utils";
+import { toProject, type Project, type Task } from "@/lib/view";
 
-function Pick({ label, value, options, onChange, invalid }: { label: string; value: string; options: readonly string[]; onChange: (v: string) => void; invalid?: boolean }) {
+function Pick({ label, value, options, onChange, invalid, disabled }: { label: string; value: string; options: readonly string[]; onChange: (v: string) => void; invalid?: boolean; disabled?: boolean }) {
   return (
-    <Select value={value} onValueChange={onChange}>
+    <Select value={value} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger aria-label={label} aria-invalid={invalid} className="h-9 w-full rounded-lg bg-white"><SelectValue /></SelectTrigger>
       <SelectContent>{options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
     </Select>
   );
 }
 
-export function PlanReview({ project }: { project: Project }) {
-  const [tasks, setTasks] = useState<Task[]>(project.tasks);
-  const [selId, setSelId] = useState(tasks[0]!.id);
-  const checks = useMemo(() => checkPlan(tasks), [tasks]);
-  const blocked = checks.some((c) => !c.ok);
-  const approved = project.phase === "running";
-  const sel = tasks.find((t) => t.id === selId)!;
+type Draft = Pick<Task, "role" | "goal" | "cli" | "reviewer" | "maxAttempts"> & { criteria: string[] };
+type Row = Omit<Task, "criteria"> & { criteria: string[] };
 
-  const update = (id: string, patch: Partial<Task>) => setTasks((ts) => ts.map((t) => (t.id === id ? { ...t, ...patch } : t)));
-  const setCriteria = (criteria: Task["criteria"]) => update(sel.id, { criteria });
+function toRequest({ criteria, ...rest }: Partial<Draft>): EditPlanTaskRequest {
+  return { ...rest, ...(criteria && { acceptanceCriteria: criteria.map((c) => c.trim()).filter(Boolean) }) };
+}
+
+export function PlanPage({ id }: { id: string }) {
+  const { data, error } = useProject(id);
+  const { data: status } = useStatus();
+  const { data: settings } = useSettings();
+  if (!data) return <LoadState error={error} />;
+  const project = toProject(data);
+  if (project.phase === "planning" || !project.tasks.length) {
+    return <p className="p-6 leading-relaxed text-ink-2 lg:p-8">Chưa có plan để duyệt, Lead vẫn đang làm. <Link className="text-st-blue hover:underline" href={`/projects/${id}`}>Về bảng điều phối</Link></p>;
+  }
+  const roles = Object.keys(settings?.roles ?? {}).filter((r) => r !== "lead");
+  return <PlanReview project={project} queues={status?.queues ?? []} roles={roles} />;
+}
+
+function PlanReview({ project, queues, roles }: { project: Project; queues: StatusView["queues"]; roles: string[] }) {
+  const router = useRouter();
+  const { busy, error, run } = useAction();
+  // Unsaved edits lie on top of the server's plan, so a live refresh never wipes what is being typed.
+  const [drafts, setDrafts] = useState<Record<string, Partial<Draft>>>({});
+  const tasks: Row[] = project.tasks.map((t) => ({ ...t, criteria: t.criteria.map((c) => c.text), ...drafts[t.uid] }));
+  const [selId, setSelId] = useState(tasks[0]!.uid);
+  const checks = checkPlan(tasks);
+  const blocked = checks.some((c) => !c.ok);
+  const dirty = Object.keys(drafts).length;
+  const approved = project.phase === "running";
+  const sel = tasks.find((t) => t.uid === selId) ?? tasks[0]!;
+
+  const update = (uid: string, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [uid]: { ...d[uid], ...patch } }));
+  const setCriteria = (criteria: string[]) => update(sel.uid, { criteria });
+  const save = async () => {
+    for (const [uid, draft] of Object.entries(drafts)) {
+      await api.editTask(project.id, uid, toRequest(draft));
+      setDrafts((d) => { const rest = { ...d }; delete rest[uid]; return rest; });
+    }
+  };
+  const approve = async () => {
+    if (await run(async () => { await save(); await api.approvePlan(project.id); })) router.push(`/projects/${project.id}`);
+  };
+  const askAgain = async () => {
+    if (await run(() => api.askLead(project.id))) router.push(`/projects/${project.id}`);
+  };
 
   let waves: { col: number; ids: string[] }[] = [];
   try {
@@ -41,11 +82,12 @@ export function PlanReview({ project }: { project: Project }) {
     waves = [...new Set(placed.map((p) => p.col))].map((col) => ({ col, ids: placed.filter((p) => p.col === col).map((p) => p.id) }));
   } catch { /* cycle: reported by the checks above */ }
   const load = (ids: string[]) => {
-    const by = new Map<Cli, number>();
+    const by = new Map<CliKind, number>();
     ids.forEach((id) => { const c = tasks.find((t) => t.id === id)!.cli; by.set(c, (by.get(c) ?? 0) + 1); });
     return [...by].map(([cli, n]) => {
-      const q = queues.find((x) => x.cli === cli)!;
-      return q.paused ? `${cli} chờ quota` : `${cli} ${Math.min(n, q.capacity)}/${q.capacity}${n > q.capacity ? `, ${n - q.capacity} chờ` : ""}`;
+      const q = queues.find((x) => x.cli === cli);
+      if (!q) return `${cli} ${n}`;
+      return q.paused ? `${cli} đang tạm dừng` : `${cli} ${Math.min(n, q.capacity)}/${q.capacity}${n > q.capacity ? `, ${n - q.capacity} chờ` : ""}`;
     }).join(", ");
   };
 
@@ -53,23 +95,23 @@ export function PlanReview({ project }: { project: Project }) {
     <main className="flex flex-col gap-6 p-6 lg:p-8">
       <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
         <div>
-          <p className="text-[15px] text-ink-2"><Link className="text-st-blue hover:underline" href={`/projects/${project.id}`}>{project.name}</Link> / Plan lần 1</p>
+          <p className="text-[15px] text-ink-2"><Link className="text-st-blue hover:underline" href={`/projects/${project.id}`}>{project.name}</Link> / Plan</p>
           <h1 className="display mt-1 font-heading text-[34px] font-bold">Duyệt plan và giao task</h1>
-          <p className="mt-1.5 max-w-[64ch] leading-relaxed text-ink-2">{project.lead.split(",")[0]} lập plan, mất 3 phút. Sửa vai, CLI và tiêu chí ngay trong bảng. Khi duyệt, task không phụ thuộc vào ai sẽ vào hàng đợi ngay.</p>
+          <p className="mt-1.5 max-w-[64ch] leading-relaxed text-ink-2">{project.leadCli} đã lập plan này. Sửa vai, CLI và tiêu chí ngay trong bảng. Khi duyệt, task không phụ thuộc vào ai sẽ vào hàng đợi ngay.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {approved ? (
-            <p className="rounded-xl bg-st-green/10 px-4 py-3 text-[15px] font-medium text-st-green-ink">Plan đã duyệt lúc 09:24</p>
+            <p className="rounded-xl bg-st-green/10 px-4 py-3 text-[15px] font-medium text-st-green-ink">Plan đã được duyệt</p>
           ) : (
             <>
-              <Button variant="outline" className="h-11 rounded-xl px-4 text-[15px]">Yêu cầu Lead lập lại</Button>
-              <Button disabled={blocked} className="h-11 rounded-xl px-5 text-[15px]" asChild={!blocked}>
-                {blocked ? <span>Duyệt plan, giao {tasks.length} task</span> : <Link href={`/projects/${project.id}`}>Duyệt plan, giao {tasks.length} task</Link>}
-              </Button>
+              <Button variant="outline" className="h-11 rounded-xl px-4 text-[15px]" disabled={busy} onClick={askAgain}>Yêu cầu Lead lập lại</Button>
+              {dirty > 0 && <Button variant="outline" className="h-11 rounded-xl px-4 text-[15px]" disabled={busy || blocked} onClick={() => run(save)}>Lưu {dirty} task đã sửa</Button>}
+              <Button className="h-11 rounded-xl px-5 text-[15px]" disabled={busy || blocked} onClick={approve}>{busy ? "Đang gửi…" : `Duyệt plan, giao ${tasks.length} task`}</Button>
             </>
           )}
         </div>
       </header>
+      <ActionError message={error} />
 
       <section aria-label="Kiểm tra plan" aria-live="polite" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2.5">
         {checks.map((c) => (
@@ -108,17 +150,17 @@ export function PlanReview({ project }: { project: Project }) {
               const bad = t.cli === t.reviewer;
               const q = queues.find((x) => x.cli === t.cli);
               return (
-                <TableRow key={t.id} data-state={t.id === selId ? "selected" : undefined}
+                <TableRow key={t.uid} data-state={t.uid === sel.uid ? "selected" : undefined}
                   className={cn("transition-colors data-[state=selected]:bg-st-blue/6", bad && "bg-st-red/5")}>
-                  <TableCell className="pl-4"><button type="button" onClick={() => setSelId(t.id)} className="font-semibold text-st-blue hover:underline">{t.id}</button></TableCell>
+                  <TableCell className="pl-4"><button type="button" onClick={() => setSelId(t.uid)} className="font-semibold text-st-blue hover:underline">{t.id}</button></TableCell>
                   <TableCell className="whitespace-normal">
                     {t.title}
                     {bad && <span className="block text-[13px] text-st-red-ink">CLI làm và CLI review đang trùng nhau</span>}
-                    {!bad && q?.paused && <span className="block text-[13px] text-st-amber-ink">{t.cli} đang hết quota, sẽ chờ tới 14:00</span>}
+                    {!bad && !!q?.paused && <span className="block text-[13px] text-st-amber-ink">{t.cli} đang tạm dừng, task sẽ phải chờ</span>}
                   </TableCell>
-                  <TableCell><Pick label={`Vai ${t.id}`} value={t.role} options={ROLES.slice(1)} onChange={(v) => update(t.id, { role: v })} /></TableCell>
-                  <TableCell><Pick label={`CLI làm ${t.id}`} value={t.cli} options={CLIS} onChange={(v) => update(t.id, { cli: v as Cli })} /></TableCell>
-                  <TableCell><Pick label={`CLI review ${t.id}`} value={t.reviewer} options={CLIS} invalid={bad} onChange={(v) => update(t.id, { reviewer: v as Cli })} /></TableCell>
+                  <TableCell><Pick label={`Vai ${t.id}`} value={t.role} options={roles.includes(t.role) ? roles : [t.role, ...roles]} disabled={approved} onChange={(v) => update(t.uid, { role: v })} /></TableCell>
+                  <TableCell><Pick label={`CLI làm ${t.id}`} value={t.cli} options={CliKind.options} disabled={approved} onChange={(v) => update(t.uid, { cli: CliKind.parse(v) })} /></TableCell>
+                  <TableCell><Pick label={`CLI review ${t.id}`} value={t.reviewer} options={CliKind.options} disabled={approved} invalid={bad} onChange={(v) => update(t.uid, { reviewer: CliKind.parse(v) })} /></TableCell>
                   <TableCell className="text-ink-2">{t.dependsOn.join(", ") || "Không"}</TableCell>
                   <TableCell>{t.criteria.length}</TableCell>
                   <TableCell className="pr-4">Đợt {(waves.find((w) => w.ids.includes(t.id))?.col ?? 0) + 1}</TableCell>
@@ -131,12 +173,13 @@ export function PlanReview({ project }: { project: Project }) {
 
       <div className="flex flex-wrap items-start gap-6">
         <AnimatePresence mode="wait" initial={false}>
-          <motion.section key={sel.id} aria-label="Sửa task" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}
-            className="elevated flex flex-[3_1_460px] flex-col gap-4 rounded-2xl bg-card p-5 ring-2 ring-st-blue/40">
+          <motion.section key={sel.uid} aria-label="Sửa task" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}
+            className="elevated min-w-0 flex-[3_1_300px] rounded-2xl bg-card p-5 ring-2 ring-st-blue/40">
+            <fieldset disabled={approved} className="flex min-w-0 flex-col gap-4">
             <h2 className="title text-[22px] font-bold"><span className="text-ink-2">{sel.id}</span> {sel.title}</h2>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="pr-goal" className="text-[15px] font-semibold">Mô tả cho agent</Label>
-              <Textarea id="pr-goal" rows={3} value={sel.goal} onChange={(e) => update(sel.id, { goal: e.target.value })} className="rounded-xl text-[15px] leading-relaxed" />
+              <Textarea id="pr-goal" rows={3} value={sel.goal} onChange={(e) => update(sel.uid, { goal: e.target.value })} className="rounded-xl text-[15px] leading-relaxed" />
             </div>
             <div className="flex flex-col gap-2">
               <span className="text-[15px] font-semibold">Tiêu chí nghiệm thu</span>
@@ -146,7 +189,7 @@ export function PlanReview({ project }: { project: Project }) {
                     <motion.li key={i} layout initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={spring}
                       className="flex items-center gap-2">
                       <span className="w-5 font-semibold text-ink-2">{i + 1}</span>
-                      <Input aria-label={`Tiêu chí ${i + 1}`} value={c.text} onChange={(e) => setCriteria(sel.criteria.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))} className="h-10 flex-1 rounded-xl text-[15px]" />
+                      <Input aria-label={`Tiêu chí ${i + 1}`} value={c} onChange={(e) => setCriteria(sel.criteria.map((x, j) => (j === i ? e.target.value : x)))} className="h-10 flex-1 rounded-xl text-[15px]" />
                       <Button type="button" variant="outline" size="icon" aria-label={`Xoá tiêu chí ${i + 1}`} className="size-10 rounded-xl"
                         onClick={() => setCriteria(sel.criteria.filter((_, j) => j !== i))}>
                         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M3 3l8 8M11 3l-8 8" /></svg>
@@ -156,14 +199,11 @@ export function PlanReview({ project }: { project: Project }) {
                 </AnimatePresence>
               </ul>
               <Button type="button" variant="ghost" className="h-10 self-start rounded-xl border border-dashed border-black/25 px-3 text-ink-2"
-                onClick={() => setCriteria([...sel.criteria, { text: "", met: null }])}>Thêm tiêu chí</Button>
+                onClick={() => setCriteria([...sel.criteria, ""])}>Thêm tiêu chí</Button>
             </div>
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-3">
-              <div className="flex flex-col gap-1.5"><Label htmlFor="pr-att" className="text-[15px] font-semibold">Số lần thử tối đa</Label>
-                <Input id="pr-att" type="number" value={sel.maxAttempts} onChange={(e) => update(sel.id, { maxAttempts: Number(e.target.value) })} className="h-10 rounded-xl" /></div>
-              <div className="flex flex-col gap-1.5"><Label htmlFor="pr-verify" className="text-[15px] font-semibold">Lệnh kiểm chứng</Label>
-                <Input id="pr-verify" defaultValue="npm test && npm run build" className="h-10 rounded-xl font-mono text-[13px]" /></div>
-            </div>
+            <div className="flex max-w-[200px] flex-col gap-1.5"><Label htmlFor="pr-att" className="text-[15px] font-semibold">Số lần thử tối đa</Label>
+              <Input id="pr-att" type="number" min={1} max={100} value={sel.maxAttempts} onChange={(e) => update(sel.uid, { maxAttempts: Math.max(1, Math.trunc(Number(e.target.value)) || 1) })} className="h-10 rounded-xl" /></div>
+            </fieldset>
           </motion.section>
         </AnimatePresence>
 
@@ -179,10 +219,10 @@ export function PlanReview({ project }: { project: Project }) {
               ))}
             </ol>
           </section>
-          <section className="rounded-2xl bg-card p-5 ring-1 ring-black/5">
+          {project.leadNotes.length > 0 && <section className="rounded-2xl bg-card p-5 ring-1 ring-black/5">
             <h2 className="title mb-2 text-[19px] font-semibold">Ghi chú của Lead</h2>
             <ul className="flex list-disc flex-col gap-1.5 pl-5 text-[15px] leading-snug">{project.leadNotes.map((n) => <li key={n}>{n}</li>)}</ul>
-          </section>
+          </section>}
         </aside>
       </div>
     </main>

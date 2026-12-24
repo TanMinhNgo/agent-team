@@ -1,6 +1,6 @@
 import { layoutDag } from "./dag-layout";
 
-type PlanTask = { id: string; dependsOn: string[]; cli: string; reviewer: string; criteria: unknown[] };
+type PlanTask = { id: string; dependsOn: string[]; cli: string; reviewer: string; criteria: string[] };
 export type PlanCheck = { ok: boolean; title: string; detail: string };
 
 // shortcut: mirrors the server-side Zod/DAG validation for the UI preview; the server stays the source of truth.
@@ -10,7 +10,7 @@ export function checkPlan(tasks: PlanTask[]): PlanCheck[] {
   const missing = tasks.flatMap((t) => t.dependsOn.filter((d) => !ids.includes(d)).map((d) => `${t.id} → ${d}`));
   let cycle = "";
   try { layoutDag(tasks); } catch (e) { cycle = (e as Error).message; }
-  const noCriteria = tasks.filter((t) => t.criteria.length === 0).map((t) => t.id);
+  const noCriteria = tasks.filter((t) => !t.criteria.some((c) => c.trim())).map((t) => t.id);
   const sameCli = tasks.filter((t) => t.cli === t.reviewer);
 
   return [

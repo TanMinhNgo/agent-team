@@ -3,7 +3,7 @@
 import { motion } from "motion/react";
 import { Lamp } from "@/components/lamp";
 import { COL_W, NODE_H, NODE_W, layoutDag } from "@/lib/dag-layout";
-import type { Task } from "@/lib/mock";
+import type { Task } from "@/lib/view";
 import { spring } from "@/lib/motion";
 import { STATUS } from "@/lib/status";
 import { cn } from "@/lib/utils";

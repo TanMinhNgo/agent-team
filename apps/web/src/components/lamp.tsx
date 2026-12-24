@@ -1,4 +1,4 @@
-import type { TaskStatus } from "@/lib/mock";
+import type { TaskStatus } from "@agent-team/shared";
 import { STATUS, TONE } from "@/lib/status";
 import { cn } from "@/lib/utils";
 

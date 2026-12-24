@@ -7,40 +7,76 @@ import { StatusLabel } from "@/components/lamp";
 import { Segmented } from "@/components/segmented";
 import { Trail } from "@/components/trail";
 import { Button } from "@/components/ui/button";
-import type { Project, Task, TaskEvent } from "@/lib/mock";
+import { ActionError } from "@/components/load-state";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { api, useAction } from "@/lib/api";
+import { clock, took, type LogKind, type LogLine, type Project, type Task } from "@/lib/view";
 import { fade } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 type Tab = "overview" | "diff" | "log" | "review";
 
-export const EVENT_INK: Record<TaskEvent["kind"], string> = {
-  init: "text-[#98989d]", read: "text-[#8fb4ff]", edit: "text-[#f2c45a]", bash: "text-[#7fd6a0]", result: "text-[#7fd6a0]", error: "text-[#ff8a7a]", system: "text-[#c7c7cc]",
+const EVENT_INK: Record<LogKind, string> = {
+  init: "text-[#98989d]", read: "text-[#8fb4ff]", edit: "text-[#f2c45a]", bash: "text-[#7fd6a0]", result: "text-[#7fd6a0]", error: "text-[#ff8a7a]", system: "text-[#c7c7cc]", message: "text-[#f2f2f7]", tool: "text-[#c7b3ff]",
 };
 
-const RUN_STATE = { ok: ["xong", "text-st-green-ink"], failed: ["lỗi", "text-st-red-ink"], running: ["đang chạy", "text-st-amber-ink"], paused: ["tạm dừng", "text-st-amber-ink"] } as const;
+const RUN_STATE = { queued: ["đang chờ", "text-ink-2"], succeeded: ["xong", "text-st-green-ink"], failed: ["lỗi", "text-st-red-ink"], running: ["đang chạy", "text-st-amber-ink"], paused: ["tạm dừng", "text-st-amber-ink"] } as const;
 
-export function TaskActions({ task, base, onAsk }: { task: Task; base: string; onAsk?: () => void }) {
+/** Everything a person can do to a task in its current state, with the server's refusal shown in place. */
+export function TaskActions({ task, project }: { task: Task; project: Project }) {
+  const { busy, error, run } = useAction();
+  const [asking, setAsking] = useState(false);
+  const [note, setNote] = useState("");
   const big = "h-11 rounded-xl px-4 text-[15px]";
-  const by: Partial<Record<Task["status"], React.ReactNode>> = {
-    awaiting_approval: (<><Button className={big} title={`Merge vào ${base}`}>Duyệt và merge</Button><Button variant="outline" className={big} onClick={onAsk}>Yêu cầu sửa</Button></>),
-    running: <Button variant="outline" className={big}>Dừng lượt chạy</Button>,
-    failed: <Button className={big}>Chạy lại</Button>,
-    paused: (<><Button variant="outline" className={big}>Mở lại hàng đợi {task.cli} ngay</Button><Button variant="ghost" className={big}>Chuyển sang CLI khác</Button></>),
-    changes_requested: <Button className={big}>Chạy lại ngay</Button>,
-  };
-  return by[task.status] ?? null;
+  const act = (...args: [Parameters<typeof api.task>[2], Parameters<typeof api.task>[3]?]) => run(() => api.task(project.id, task.uid, ...args));
+  const active = task.runs.findLast((r) => r.status === "running" || r.status === "queued");
+
+  if (task.status === "awaiting_approval") {
+    return (
+      <div className="flex w-full flex-col gap-2.5">
+        {asking && (
+          <form className="flex flex-col gap-2.5" onSubmit={async (e) => { e.preventDefault(); if (await act("request-changes", { note })) setAsking(false); }}>
+            <Label htmlFor={`ask-${task.uid}`} className="text-[15px] font-semibold">Bạn muốn sửa gì?</Label>
+            <Textarea id={`ask-${task.uid}`} rows={3} autoFocus required maxLength={4000} value={note} onChange={(e) => setNote(e.target.value)} className="rounded-xl bg-white text-[15px] leading-relaxed" />
+            <p className="text-[14px] text-ink-2">{task.cli} làm lại trên cùng nhánh, còn {task.maxAttempts - task.attempts} lần thử.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={busy || !note.trim()} className={big}>Gửi yêu cầu sửa</Button>
+              <Button type="button" variant="outline" className={big} onClick={() => setAsking(false)}>Huỷ</Button>
+            </div>
+          </form>
+        )}
+        {!asking && (
+          <div className="flex flex-wrap gap-2">
+            <Button className={big} disabled={busy} title={`Merge vào ${project.baseBranch}`} onClick={() => act("approve")}>{busy ? "Đang merge…" : "Duyệt và merge"}</Button>
+            <Button variant="outline" className={big} disabled={busy} onClick={() => setAsking(true)}>Yêu cầu sửa</Button>
+          </div>
+        )}
+        <ActionError message={error} />
+      </div>
+    );
+  }
+
+  const single =
+    (task.status === "running" || task.status === "reviewing") && active ? <Button variant="outline" className={big} disabled={busy} onClick={() => act("stop", { runId: active.id })}>Dừng lượt chạy</Button>
+      : task.status === "failed" ? <Button className={big} disabled={busy} onClick={() => act("retry")}>Chạy lại</Button>
+        : task.status === "paused" ? <Button className={big} disabled={busy} onClick={() => act("resume")}>Chạy tiếp</Button>
+          : null;
+  if (!single && !error) return null;
+  return <div className="flex w-full flex-col items-start gap-2.5">{single}<ActionError message={error} /></div>;
 }
+
+const ACTIONABLE = new Set<Task["status"]>(["awaiting_approval", "running", "reviewing", "failed", "paused"]);
 
 function blockedNote(task: Task, project: Project) {
   if (task.note || task.status !== "blocked") return task.note;
   const wait = task.dependsOn.filter((d) => project.tasks.find((x) => x.id === d)?.status !== "done");
-  return `Bắt đầu khi ${wait.join(", ")} được merge. Worktree sẽ tạo lúc đó.`;
+  return `Bắt đầu khi ${wait.join(", ")} được merge.`;
 }
 
 export function TaskPanel({ task, project }: { task: Task; project: Project }) {
   const [tab, setTab] = useState<Tab>("overview");
   const note = blockedNote(task, project);
-  const actions = TaskActions({ task, base: project.base });
   const met = task.criteria.filter((c) => c.met === true).length;
 
   return (
@@ -50,7 +86,7 @@ export function TaskPanel({ task, project }: { task: Task; project: Project }) {
         <h2 className="title mt-2 text-2xl font-bold"><span className="text-ink-2">{task.id}</span> {task.title}</h2>
         <p className="mt-1 text-[15px] text-ink-2">
           Vai {task.role}. {task.cli} làm, {task.reviewer} review.{" "}
-          <Link className="text-st-blue hover:underline" href={`/projects/${project.id}/tasks/${task.id}`}>Mở trang chi tiết</Link>
+          <Link className="text-st-blue hover:underline" href={`/projects/${project.id}/tasks/${task.uid}`}>Mở trang chi tiết</Link>
         </p>
         <div className="mt-5"><Trail status={task.status} /></div>
         <Segmented
@@ -74,10 +110,9 @@ export function TaskPanel({ task, project }: { task: Task; project: Project }) {
               {note && <p className="rounded-xl bg-st-amber/10 px-3 py-2 text-[15px] leading-snug ring-1 ring-st-amber/40">{note}</p>}
               <dl className="grid grid-cols-[96px_1fr] gap-x-3 gap-y-1.5 text-[14px]">
                 <dt className="text-ink-2">Nhánh</dt><dd className="font-mono text-[12.5px]">{task.branch ?? "chưa tạo"}</dd>
-                <dt className="text-ink-2">Worktree</dt><dd className="font-mono text-[12.5px]">{task.branch ? `C:\\agw\\${task.id}` : "chưa tạo"}</dd>
-                <dt className="text-ink-2">Session</dt><dd className="font-mono text-[12.5px]">{task.session ?? "chưa có"}</dd>
+                <dt className="text-ink-2">Session</dt><dd className="break-all font-mono text-[12.5px]">{task.runs.findLast((r) => r.sessionId)?.sessionId ?? "chưa có"}</dd>
                 <dt className="text-ink-2">Số lần</dt><dd>{task.attempts} / tối đa {task.maxAttempts}</dd>
-                {task.mergedSha && (<><dt className="text-ink-2">Commit merge</dt><dd className="font-mono text-[12.5px]">{task.mergedSha}</dd></>)}
+                {task.mergedSha && (<><dt className="text-ink-2">Commit merge</dt><dd className="font-mono text-[12.5px]">{task.mergedSha.slice(0, 10)}</dd></>)}
               </dl>
               <section>
                 <h3 className="text-[17px] font-semibold">Tiêu chí nghiệm thu <span className="font-medium text-ink-2">{met}/{task.criteria.length}</span></h3>
@@ -95,17 +130,17 @@ export function TaskPanel({ task, project }: { task: Task; project: Project }) {
                       </li>
                     ))}
                   </ul>
-                ) : <p className="mt-2 text-[15px] text-ink-2">Chưa chạy. Test, lint, build chạy thật trong worktree sau khi agent làm xong.</p>}
+                ) : <p className="mt-2 text-[15px] text-ink-2">Chưa chạy. Test, lint, build chạy thật sau khi agent làm xong.</p>}
               </section>
               <section>
                 <h3 className="text-[17px] font-semibold">Lượt chạy</h3>
                 {task.runs.length ? (
                   <ol className="mt-2 flex flex-col gap-1.5">
-                    {task.runs.map((r, i) => (
-                      <li key={i} className="grid grid-cols-[1fr_auto] gap-x-2 rounded-xl bg-fill px-3 py-2 text-[14px]">
+                    {task.runs.map((r) => (
+                      <li key={r.id} className="grid grid-cols-[1fr_auto] gap-x-2 rounded-xl bg-fill px-3 py-2 text-[14px]">
                         <span className="font-medium">{r.kind === "work" ? "Làm" : "Review"}, lần {r.attempt}</span>
                         <span className={cn("font-semibold", RUN_STATE[r.status][1])}>{RUN_STATE[r.status][0]}</span>
-                        <span className="text-ink-2">{r.cli}, bắt đầu {r.startedAt}</span><span className="text-ink-2">{r.took}</span>
+                        <span className="text-ink-2">{r.cli}, bắt đầu {clock(r.startedAt)}</span><span className="text-ink-2">{took(r)}</span>
                       </li>
                     ))}
                   </ol>
@@ -116,7 +151,7 @@ export function TaskPanel({ task, project }: { task: Task; project: Project }) {
 
           {tab === "diff" && (task.files.length ? (
             <>
-              <p className="text-[15px]">{task.files.length} file thay đổi, +{task.files.reduce((s, f) => s + f.add, 0)} −{task.files.reduce((s, f) => s + f.del, 0)} dòng trên {task.branch}</p>
+              <p className="text-[15px]">{task.files.length} file thay đổi, +{task.files.reduce((s, f) => s + f.add, 0)} −{task.files.reduce((s, f) => s + f.del, 0)} dòng{task.branch && ` trên ${task.branch}`}</p>
               <ul className="overflow-hidden rounded-xl bg-fill">
                 {task.files.map((f) => (
                   <li key={f.path} className="flex items-center gap-2.5 border-b border-hair px-3 py-2 font-mono text-[12.5px] last:border-0">
@@ -126,13 +161,13 @@ export function TaskPanel({ task, project }: { task: Task; project: Project }) {
                   </li>
                 ))}
               </ul>
-              <p className="text-[14px] text-ink-2">Merge vào {project.base} khi bạn duyệt. Không có xung đột với nhánh gốc hiện tại.</p>
+              <p className="text-[14px] text-ink-2">Merge vào {project.baseBranch} khi bạn duyệt.</p>
             </>
           ) : <p className="text-ink-2">Chưa có thay đổi nào trên nhánh này.</p>)}
 
           {tab === "log" && (
             <>
-              <p className="text-[14px] text-ink-2">Sự kiện của lượt chạy gần nhất, đọc từ stream-json của CLI. Log thô lưu ở logs\{task.id}\run-{task.attempts}.ndjson.</p>
+              <p className="text-[14px] text-ink-2">Các sự kiện gần nhất đọc trực tiếp từ CLI.</p>
               <EventLog events={task.events} />
             </>
           )}
@@ -141,7 +176,7 @@ export function TaskPanel({ task, project }: { task: Task; project: Project }) {
         </motion.div>
       </AnimatePresence>
 
-      {actions && <div className="material-light sticky bottom-0 flex flex-wrap gap-2 border-t border-hair px-6 py-4">{actions}</div>}
+      {ACTIONABLE.has(task.status) && <div className="sticky bottom-0 border-t bg-card border-hair px-6 py-4"><TaskActions key={task.status} task={task} project={project} /></div>}
     </div>
   );
 }
@@ -174,12 +209,12 @@ export function DiffBar({ add, del }: { add: number; del: number }) {
   );
 }
 
-export function EventLog({ events }: { events: TaskEvent[] }) {
+export function EventLog({ events }: { events: LogLine[] }) {
   if (!events.length) return <p className="text-ink-2">Chưa có sự kiện.</p>;
   return (
     <ol className="flex flex-col gap-1 rounded-xl bg-code p-3 font-mono text-[12.5px] leading-relaxed text-[#f2f2f7]">
       {events.map((e, i) => (
-        <li key={i} className="grid grid-cols-[72px_64px_1fr] gap-2">
+        <li key={i} className="grid grid-cols-[88px_64px_minmax(0,1fr)] gap-2">
           <span className="text-[#98989d]">{e.t}</span><span className={EVENT_INK[e.kind]}>{e.kind}</span><span className="break-words">{e.text}</span>
         </li>
       ))}
@@ -193,11 +228,11 @@ export function Review({ task }: { task: Task }) {
     <div className="flex flex-col gap-2">
       <p className="flex items-center gap-2 text-[15px]">
         <span className={cn("rounded-lg px-2 py-0.5 font-semibold text-white", r.pass ? "bg-st-green-ink" : "bg-st-red-ink")}>{r.pass ? "Đạt" : "Chưa đạt"}</span>
-        bởi {task.reviewer}, review.md
+        bởi {task.reviewer}
       </p>
       <ul className="flex flex-col gap-2">
-        {r.comments.map((c) => (
-          <li key={c.where} className={cn("rounded-xl bg-fill px-3 py-2.5 text-[14.5px] leading-snug", c.blocking && "ring-1 ring-st-red")}>
+        {r.comments.map((c, i) => (
+          <li key={i} className={cn("rounded-xl bg-fill px-3 py-2.5 text-[14.5px] leading-snug", c.blocking && "ring-1 ring-st-red")}>
             <span className="block font-mono text-[12px] text-ink-2">{c.where}</span>{c.text}
           </li>
         ))}

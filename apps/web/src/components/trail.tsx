@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "motion/react";
-import type { TaskStatus } from "@/lib/mock";
+import type { TaskStatus } from "@agent-team/shared";
 import { spring } from "@/lib/motion";
 import { PIPELINE, pipelineIndex } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -27,7 +27,7 @@ export function Trail({ status, times, size = "sm" }: { status: TaskStatus; time
               )}
             />
             <span className={cn("leading-tight", size === "lg" ? "text-[14px]" : "text-[12px]", i === at ? "font-semibold text-ink" : "text-ink-2")}>{s.label}</span>
-            {times && <span className="font-mono text-[12px] text-ink-2">{times[i] || "chờ"}</span>}
+            {times && <span className="font-mono text-[12px] text-ink-2">{times[i] || "–"}</span>}
           </li>
         ))}
       </ol>
