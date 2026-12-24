@@ -2,7 +2,19 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { verify } from "./verifier.js";
+import { verificationTail, verify } from "./verifier.js";
+
+it("keeps both output tails within the limit and strips ANSI colors", () => {
+  const stdout = Buffer.from("x".repeat(20_000) + "\u001b[31mTest assertion failed\u001b[0m");
+  const stderr = Buffer.from("y".repeat(20_000) + "\nExit code 1");
+  for (const limit of [600, 4000]) {
+    const output = verificationTail(stdout, stderr, limit);
+    expect(output.length).toBe(limit);
+    expect(output).toContain("Test assertion failed\n");
+    expect(output).toMatch(/Exit code 1$/);
+    expect(output).not.toContain("\u001b");
+  }
+});
 
 it("installs local npm dependencies and runs only scripts defined by the repository", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "agent-team-verifier-"));

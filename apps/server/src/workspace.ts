@@ -152,14 +152,18 @@ export class Workspace {
     return (await git(this.path(task), "rev-parse", "HEAD")).trim();
   }
 
-  async commit(task: Task, expectedHead: string) {
+  async commit(task: Task & { specId: string; title: string }, expectedHead: string) {
     const cwd = this.path(task);
     if (await this.head(task) !== expectedHead || (await git(cwd, "diff", "--cached", "--name-only")).trim()) {
       throw conflict("CLI đã sửa lịch sử Git hoặc vùng staging của worktree.");
     }
     await git(cwd, "add", "--all", "--", ".", ...excluded);
     if ((await git(cwd, "diff", "--cached", "--name-only")).trim()) {
-      await git(cwd, "commit", "-m", "feat: complete agent task " + task.id);
+      const scope = task.specId.replace(/[^a-z\d_-]/gi, "-").slice(0, 48) || "task";
+      const prefix = `feat(${scope}): `;
+      const title = task.title.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim();
+      const subject = Array.from(title).slice(0, 120 - prefix.length).join("").trimEnd() || "Complete task";
+      await git(cwd, "commit", "-m", prefix + subject);
     }
     return this.head(task);
   }

@@ -114,7 +114,7 @@ async function setup(idea: string, leadCli: "claude" | "codex" | "cursor" = "cla
   await git(repoPath, "init", "--initial-branch=main");
   await writeFile(join(repoPath, "AGENTS.md"), "Original instructions\n");
   await writeFile(join(repoPath, "package.json"), JSON.stringify({ scripts: { test: "node check.cjs" } }));
-  await writeFile(join(repoPath, "check.cjs"), 'const fs = require("node:fs"); if (fs.readFileSync("one.txt", "utf8") !== "PASS") process.exit(1);');
+  await writeFile(join(repoPath, "check.cjs"), 'const fs = require("node:fs"); if (fs.readFileSync("one.txt", "utf8") !== "PASS") { console.error("\\u001b[31mMissing --help flag\\u001b[0m"); process.exit(1); }');
   if (leadCli === "cursor") {
     await mkdir(join(repoPath, ".cursor"));
     await writeFile(join(repoPath, ".cursor", "cli.json"), '{"settings":"original"}');
@@ -165,6 +165,7 @@ it("drives two dependent tasks through human merge and excludes generated files"
   expect((await detail(route)).tasks.find(task => task.specId === "two")?.status).toBe("blocked");
   expect(one.evidence?.checks).toEqual([{ name: "test", ok: true, detail: "Kiểm tra thành công." }]);
   expect(one.evidence?.review?.pass).toBe(true);
+  expect(one.evidence?.criteria).toEqual([{ text: "Chạy kiểm tra thành công.", met: null }]);
   expect(one.evidence?.files[0]?.path).toBe("one.txt");
   const mergedOne = TaskView.parse(await ok(await approve(route, one)));
   expect(mergedOne.status).toBe("done");
@@ -177,9 +178,9 @@ it("drives two dependent tasks through human merge and excludes generated files"
   for (const task of [one, two]) expect(await git(repoPath, "worktree", "list")).not.toContain(task.id);
 });
 
-it.each(["verify-retry", "review", "invalid-review", "exhausted"])("handles %s across attempts", async idea => {
+it.each(["verify-retry", "review", "invalid-review", "unmet-criterion", "exhausted"])("handles %s across attempts", async idea => {
   const { route } = await approvedPlan(idea);
-  const task = await waitTask(route, "one", ["exhausted", "invalid-review"].includes(idea) ? "failed" : "awaiting_approval");
+  const task = await waitTask(route, "one", ["exhausted", "invalid-review", "unmet-criterion"].includes(idea) ? "failed" : "awaiting_approval");
   expect(task.attempts).toBe(2);
   expect(task.runs.filter(run => run.kind === "work")).toHaveLength(2);
   if (idea === "review") expect(task.runs.filter(run => run.kind === "review")).toHaveLength(2);
@@ -187,6 +188,37 @@ it.each(["verify-retry", "review", "invalid-review", "exhausted"])("handles %s a
     expect(task.evidence?.review?.pass).toBe(false);
     expect(task.runs.filter(run => run.errorKind === "invalid_review")).toHaveLength(2);
   }
+  if (idea === "unmet-criterion") {
+    expect(task.evidence?.review?.pass).toBe(false);
+    expect(task.evidence?.criteria[0]).toMatchObject({ met: false, proof: "Thiếu cờ --help." });
+  }
+  if (idea === "exhausted") expect(task.evidence?.checks[0]?.detail).toContain("Missing --help flag");
+});
+
+it("replays every human change request to work and review in order", async () => {
+  const { route } = await approvedPlan("human-history");
+  let task = await waitTask(route, "one", "awaiting_approval");
+  for (const [index, note] of ["Add --help", "Make --help concise"].entries()) {
+    await ok(await call(route + "/tasks/" + task.id + "/request-changes", { note }));
+    task = await waitTask(route, "one", "awaiting_approval");
+    expect(task.attempts).toBe(index + 2);
+  }
+  expect(task.evidence?.criteria).toEqual([
+    { text: "Chạy kiểm tra thành công.", met: true, proof: "Đã chạy npm test." },
+    { text: "Có tài liệu.", met: null }, { text: "Có ví dụ.", met: null },
+  ]);
+}, 90_000);
+
+it.each([false, true])("retries failed review with the verified commit (manual retry: %s)", async manual => {
+  const { route } = await approvedPlan(manual ? "review-retry-manual" : "review-retry");
+  const first = await waitTask(route, "one", manual ? "failed" : "awaiting_approval");
+  expect(first.runs.filter(run => run.kind === "review")).toHaveLength(2);
+  if (manual) await ok(await call(route + "/tasks/" + first.id + "/retry", {}));
+  const reviewed = await waitTask(route, "one", "awaiting_approval");
+  expect(reviewed.attempts).toBe(1);
+  expect(reviewed.runs.filter(run => run.kind === "work")).toHaveLength(1);
+  expect(reviewed.verifierRun?.id).toBe(first.verifierRun?.id);
+  expect(reviewed.runs.filter(run => run.kind === "review" && run.errorKind === "process")).toHaveLength(manual ? 2 : 1);
 });
 
 it("retries invalid plans once and lets the user request another Lead run", async () => {
@@ -196,7 +228,8 @@ it("retries invalid plans once and lets the user request another Lead run", asyn
   await vi.waitFor(async () => expect((await detail(route)).feed.some(item => item.text.includes("sau hai lần"))).toBe(true),
     { timeout: 15_000, interval: 150 });
   expect((await detail(route)).phase).toBe("planning");
-  expect((await call(route + "/plan/ask-lead", {})).status).toBe(200);
+  expect((await call(route + "/plan/ask-lead", { note: "Use a small plan" })).status).toBe(200);
+  await vi.waitFor(async () => expect((await detail(route)).phase).toBe("plan_review"), { timeout: 15_000, interval: 150 });
 });
 
 it("resumes a quota-paused CLI and keeps its work attempt", async () => {

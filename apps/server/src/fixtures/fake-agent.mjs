@@ -17,13 +17,25 @@ if (codex && prompt.startsWith("Create a dependency-ordered")) {
   send({ type: "turn.completed", usage: { input_tokens: 20, output_tokens: 10 } });
 } else if (codex) {
   const task = JSON.parse(prompt.split("\n")[2]);
-  const verdict = task.goal === "review" && !resumed ? "changes_requested" : "approved";
-  send({ type: "thread.started", thread_id: "fake-review" });
-  send({ type: "item.completed", item: { type: "agent_message", text: task.goal === "invalid-review" ? "approved" : JSON.stringify({
-    taskId: task.specId, verdict, summary: verdict === "approved" ? "Đạt yêu cầu." : "Cần cập nhật phần triển khai.",
-    findings: verdict === "approved" ? [] : ["Hãy cập nhật tệp của tác vụ."],
-  }) } });
-  send({ type: "turn.completed" });
+  if ((task.goal === "review-retry" || task.goal === "review-retry-manual") &&
+    (!resumed || task.goal === "review-retry-manual" && process.argv.includes("fake-first-review"))) {
+    send({ type: "thread.started", thread_id: resumed ? "fake-second-review" : "fake-first-review" });
+    send({ type: "turn.failed", error: { message: "Network connection closed" } });
+    process.exitCode = 1;
+  } else {
+    const verdict = task.goal === "review" && !resumed ? "changes_requested" : "approved";
+    const changes = prompt.split("\n").find(line => line.startsWith("Human change requests"));
+    if (task.goal === "human-history" && resumed && !changes?.includes(JSON.stringify(
+      process.argv.includes("fake-first-change") ? ["Add --help", "Make --help concise"] : ["Add --help"]))) process.exit(1);
+    send({ type: "thread.started", thread_id: task.goal === "human-history" && resumed ? "fake-first-change" : "fake-review" });
+    send({ type: "item.completed", item: { type: "agent_message", text: task.goal === "invalid-review" ? "approved" : JSON.stringify({
+      taskId: task.specId, verdict, summary: verdict === "approved" ? "Đạt yêu cầu." : "Cần cập nhật phần triển khai.",
+      findings: verdict === "approved" ? [] : ["Hãy cập nhật tệp của tác vụ."],
+      criteria: task.goal === "unmet-criterion" ? [{ index: 0, met: false, proof: "Thiếu cờ --help." }] :
+        task.goal === "human-history" ? [{ index: 0, met: true, proof: "Đã chạy npm test." }, { index: 1, met: true }] : undefined,
+    }) } });
+    send({ type: "turn.completed" });
+  }
 } else {
   send({ type: "system", subtype: "init", session_id: "fake-claude" });
   if (prompt.startsWith("Create a dependency-ordered")) {
@@ -32,12 +44,15 @@ if (codex && prompt.startsWith("Create a dependency-ordered")) {
       const { permissions } = JSON.parse(readFileSync(".cursor/cli.json", "utf8"));
       if (!process.argv.includes("ask") || !permissions.deny.includes("Write(**)")) process.exit(1);
     }
-    if (scenario === "invalid" || scenario === "plan-retry" && !prompt.includes("failed validation")) {
+    if (scenario === "invalid" && !prompt.includes('["Use a small plan"]') ||
+      scenario === "plan-retry" && !prompt.includes("failed validation")) {
       claudeResult("missing plan");
     } else {
       const task = (id, dependsOn = []) => ({
         id, title: id, goal: scenario, role: "dev", cli: "claude", reviewer: "codex",
-        acceptanceCriteria: ["Chạy kiểm tra thành công."], maxAttempts: 2, dependsOn,
+        acceptanceCriteria: scenario === "human-history" ? ["Chạy kiểm tra thành công.", "Có tài liệu.", "Có ví dụ."] :
+          ["Chạy kiểm tra thành công."],
+        maxAttempts: scenario === "human-history" ? 3 : 2, dependsOn,
       });
       claudeResult(JSON.stringify({ tasks: scenario === "dependent" ? [task("one"), task("two", ["one"])] : [task("one")] }));
     }
@@ -51,7 +66,9 @@ if (codex && prompt.startsWith("Create a dependency-ordered")) {
       send({ type: "rate_limit_event", rate_limit_info: { status: "rejected" } });
       send({ type: "result", is_error: true, result: "Quota exhausted" });
     } else {
-      const value = task.goal === "exhausted" || task.goal === "verify-retry" && !task.feedback?.includes("Kiểm tra thất bại")
+      if (task.goal === "human-history" && resumed && !prompt.includes(JSON.stringify(
+        task.feedback === "Make --help concise" ? ["Add --help", "Make --help concise"] : ["Add --help"]))) process.exit(1);
+      const value = task.goal === "exhausted" || task.goal === "verify-retry" && !prompt.includes("Missing --help flag")
         ? "FAIL" : "PASS";
       writeFileSync(task.id + ".txt", value);
       claudeResult("Đã triển khai tác vụ.");

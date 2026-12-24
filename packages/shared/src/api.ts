@@ -70,6 +70,7 @@ export const ProjectDetail = ProjectSummary.extend({
   leadNotes: z.array(z.string()), tasks: z.array(TaskView), feed: z.array(ActivityItem),
 });
 export const RequestChangesRequest = z.strictObject({ note: text.max(4000) });
+export const AskLeadRequest = RequestChangesRequest.partial();
 export const CliConcurrency = z.record(CliKind, z.int().min(1).max(32));
 export const SettingsRoles = z.strictObject(RoleConfig.shape);
 export const RuleParams = z.strictObject({ layer: z.enum(["global", "role", "project"]) });
@@ -118,6 +119,7 @@ export type TaskView = z.infer<typeof TaskView>;
 export type ActivityItem = z.infer<typeof ActivityItem>;
 export type ProjectDetail = z.infer<typeof ProjectDetail>;
 export type RequestChangesRequest = z.infer<typeof RequestChangesRequest>;
+export type AskLeadRequest = z.infer<typeof AskLeadRequest>;
 export type CliConcurrency = z.infer<typeof CliConcurrency>;
 export type SettingsRoles = z.infer<typeof SettingsRoles>;
 export type RuleParams = z.infer<typeof RuleParams>;

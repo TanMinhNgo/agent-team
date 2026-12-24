@@ -48,6 +48,8 @@ export const Result = z.object({
 export type Result = z.infer<typeof Result>;
 export const Review = z.object({
   taskId: id, verdict: z.enum(["approved", "changes_requested"]), summary: text, findings: z.array(text),
+  criteria: z.array(z.object({ index: z.int().nonnegative(), met: z.boolean().optional(), proof: z.string().trim().max(1000).optional() }))
+    .max(50).refine(items => new Set(items.map(item => item.index)).size === items.length, "Duplicate criterion index").optional(),
 });
 export type Review = z.infer<typeof Review>;
 

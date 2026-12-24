@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { childEnvironment, runCliProcess, type RunRequest } from "@agent-team/adapters";
 import type { TaskEvidence } from "@agent-team/shared";
 
@@ -8,8 +9,19 @@ const scriptNames = ["test", "lint", "build"] as const;
 type Manifest = { scripts?: Record<string, string>; dependencies?: object; devDependencies?: object;
   optionalDependencies?: object; workspaces?: unknown; packageManager?: string };
 
+export function verificationTail(stdout: Buffer, stderr: Buffer, limit = 4000) {
+  const outputs = [stdout, stderr].map(stream => stripVTControlCharacters(stream.subarray(-16_000).toString("utf8"))
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trim()).filter(Boolean);
+  if (outputs.length < 2) return (outputs[0] ?? "").slice(-limit);
+  const [out, err] = outputs as [string, string];
+  const stdoutBudget = Math.max(Math.floor(limit / 2) - 1, limit - 1 - err.length);
+  const stderrBudget = Math.max(Math.ceil(limit / 2), limit - 1 - out.length);
+  return out.slice(-stdoutBudget) + "\n" + err.slice(-stderrBudget);
+}
+
 export async function verify(cwd: string, request: Pick<RunRequest, "signal" | "onPid" | "onOutput"> = {}) {
   const checks: TaskEvidence["checks"] = [];
+  const failures: { command: string; output: string }[] = [];
   const source = await readFile(join(cwd, "package.json"), "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
   });
@@ -43,15 +55,19 @@ export async function verify(cwd: string, request: Pick<RunRequest, "signal" | "
     const locked = ["package-lock.json", "npm-shrinkwrap.json"].some(file => existsSync(join(cwd, file)));
     const install = await run([locked ? "ci" : "install", "--ignore-scripts", "--no-audit", "--no-fund",
       ...(!locked ? ["--no-package-lock"] : [])]);
-    if (!succeeded(install)) return { checks, ok: false, note: "Không cài được các phụ thuộc npm. Xem log của lần kiểm tra." };
+    if (!succeeded(install)) return { checks, ok: false, note: "Không cài được các phụ thuộc npm. Xem log của lần kiểm tra.",
+      failures: [{ command: locked ? "npm ci" : "npm install", output: verificationTail(install.stdout, install.stderr) }] };
   }
   for (const name of scripts) {
     const result = await run(["run", name]);
     const ok = succeeded(result);
-    checks.push({ name, ok, detail: ok ? "Kiểm tra thành công." :
+    const output = ok ? "" : verificationTail(result.stdout, result.stderr);
+    if (!ok) failures.push({ command: "npm run " + name, output });
+    const detail = ok ? "Kiểm tra thành công." :
       signal.aborted || result.timedOut ? "Kiểm tra bị dừng hoặc hết thời gian." :
-        `Kiểm tra thất bại (mã thoát ${result.status ?? "không có"}). Xem log để biết chi tiết.` });
+        `Kiểm tra thất bại (mã thoát ${result.status ?? "không có"}).`;
+    checks.push({ name, ok, detail: output ? detail + "\n" + verificationTail(result.stdout, result.stderr, 600) : detail });
   }
   const failed = checks.filter(check => !check.ok).map(check => check.name);
-  return { checks, ok: failed.length === 0, note: failed.length ? "Kiểm tra thất bại: " + failed.join(", ") + "." : undefined };
+  return { checks, failures, ok: failed.length === 0, note: failed.length ? "Kiểm tra thất bại: " + failed.join(", ") + "." : undefined };
 }

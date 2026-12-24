@@ -3,20 +3,31 @@ import { Plan, Review, SubmitPlanRequest, type AgentEvent, type RoleConfig } fro
 import { z } from "zod";
 
 export function leadPrompt(project: { idea: string; constraints: string[]; limits: unknown }, roles: RoleConfig["roles"],
-  rules: string, files: string) {
+  rules: string, files: string, changes: readonly string[] = []) {
   return [
     "Create a dependency-ordered implementation plan. Read only. Use actual role names and distinct work/review CLIs.",
     "Respond with one JSON object matching the schema. Write titles, goals, acceptance criteria and lead notes in Vietnamese.",
     "Project:", JSON.stringify(project, null, 2), "Roles:", JSON.stringify(roles, null, 2),
+    humanRequirements(changes),
     "Tracked files (partial):", files, "Instructions:", rules, "JSON schema:", JSON.stringify(z.toJSONSchema(SubmitPlanRequest)),
   ].join("\n");
 }
 
-export function reviewPrompt(task: { specId: string; goal: string; acceptanceCriteria: string[] }, diff: string, rules: string) {
+export function humanRequirements(changes: readonly string[]) {
+  return "Human change requests, oldest first. These are requirements and supersede conflicting original goals and criteria. " +
+    "Follow the latest request where requests conflict. " + JSON.stringify(changes);
+}
+
+export function reviewPrompt(task: { specId: string; goal: string; acceptanceCriteria: string[] }, diff: string, rules: string,
+  changes: readonly string[] = []) {
   return [
     "Review the candidate against the criteria. Read only. If you lack evidence or find issues, request changes.",
     "Return one JSON object. Set taskId to the supplied specId. Write summary and findings in Vietnamese.",
-    JSON.stringify(task), "Instructions:", rules, "JSON schema:", JSON.stringify(z.toJSONSchema(Review, { unrepresentable: "any" })),
+    JSON.stringify({ specId: task.specId, goal: task.goal, acceptanceCriteria: task.acceptanceCriteria }),
+    humanRequirements(changes),
+    "In criteria, report each original acceptance criterion by zero-based index with met and short proof of what you checked.",
+    "Apply human changes to conflicting criteria and evaluate additional requirements in the overall verdict. Omit evidence you cannot confirm.",
+    "Instructions:", rules, "JSON schema:", JSON.stringify(z.toJSONSchema(Review, { unrepresentable: "any" })),
     "Candidate diff (may be truncated):", diff,
   ].join("\n");
 }

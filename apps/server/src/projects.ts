@@ -199,7 +199,7 @@ export class ProjectsService {
     return result;
   }
 
-  async askLead(id: string) {
+  async askLead(id: string, note?: string) {
     const result = await this.db.transaction(async db => {
       const project = await this.project(db, id, true);
       if (project.phase !== "plan_review" && (project.phase !== "planning" || !this.execution.merge)) {
@@ -207,7 +207,8 @@ export class ProjectsService {
       }
       const [row] = await db.update(projects).set({ phase: "planning", leadNotes: [] })
         .where(eq(projects.id, id)).returning();
-      await this.addActivity(db, id, "Đã yêu cầu Lead lập kế hoạch mới.");
+      if (note) await db.insert(approvals).values({ projectId: id, decision: "request_changes", actor: "local-user", note });
+      await this.addActivity(db, id, "Đã yêu cầu Lead lập kế hoạch mới." + (note ? " " + note : ""));
       await this.execution.askLead(id, db);
       const { members } = await this.planRows(db, id);
       return summary(row!, members.map(task => ({ status: task.status, total: 1 })));
@@ -252,7 +253,14 @@ export class ProjectsService {
       if (project.phase !== "running") throw conflict("Dự án chưa bắt đầu.");
       const [task] = await db.select().from(tasks).where(and(eq(tasks.id, taskId), eq(tasks.projectId, id))).for("update");
       if (!task) throw notFound("tác vụ");
-      const state = nextState(task, action === "stop" ? "fail" : action);
+      let event: TaskEvent = action === "stop" ? "fail" : action;
+      if (action === "retry" && task.status === "failed" && task.candidateSha) {
+        const [last] = await db.select().from(runs).where(eq(runs.taskId, taskId))
+          .orderBy(desc(runs.createdAt), desc(runs.id)).limit(1);
+        if (last?.kind === "review" && last.status === "failed" && last.attempt === task.attempts &&
+          (last.errorKind === "process" || last.errorKind === "timeout")) event = "retry_review";
+      }
+      const state = nextState(task, event);
       const mergedSha = action === "approve" && this.execution.merge ? await this.execution.merge(project, task) : undefined;
       if (action === "stop") {
         const [run] = await db.update(runs).set({ status: "failed", finishedAt: new Date(), errorKind: "stopped" })
@@ -281,7 +289,8 @@ export class ProjectsService {
         }
       }
       const messages = {
-        approve: "Đã phê duyệt hợp nhất.", request_changes: "Đã yêu cầu chỉnh sửa.", retry: "Đã đặt lại tác vụ để thử lại.",
+        approve: "Đã phê duyệt hợp nhất.", request_changes: "Đã yêu cầu chỉnh sửa.",
+        retry: event === "retry_review" ? "Đã yêu cầu đánh giá lại commit đã qua kiểm tra." : "Đã đặt lại tác vụ để thử lại.",
         resume: "Đã tiếp tục tác vụ.", stop: "Đã dừng lượt chạy.",
       };
       const tones = { approve: "green", request_changes: "amber", retry: "blue", resume: "blue", stop: "red" } as const;

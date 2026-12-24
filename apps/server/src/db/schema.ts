@@ -103,7 +103,7 @@ export const artifacts = pgTable("artifacts", {
   createdAt: createdAt(),
 });
 
-// A null task identifies the project plan approval.
+// A null task identifies a project-level planning decision.
 export const approvals = pgTable("approvals", {
   id: id(),
   projectId: uuid("project_id").notNull().references(() => projects.id),

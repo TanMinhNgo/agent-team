@@ -17,7 +17,7 @@ async function repository() {
   await writeFile(join(repo.repoPath, "example.txt"), "Original\n");
   await git(repo.repoPath, "add", ".");
   await git(repo.repoPath, "commit", "-m", "test: add fixtures");
-  const task = { id: randomUUID() };
+  const task = { id: randomUUID(), specId: "core-lib", title: "Add \n\tflags\u0000 safely" };
   const { path } = await workspace.open(repo, task);
   return { repo, workspace, task, path };
 }
@@ -35,6 +35,7 @@ it("preserves repo rules and commits only task changes", async () => {
   }
   await workspace.clearRules(task);
   const head = await workspace.commit(task, start);
+  expect((await git(path, "log", "-1", "--format=%s")).trim()).toBe("feat(core-lib): Add flags safely");
   expect(await workspace.merge(repo, task, head, async () => true)).toBe(head);
   expect((await git(repo.repoPath, "ls-tree", "--name-only", "HEAD")).trim().split(/\r?\n/))
     .toEqual(["AGENTS.md", "example.txt"]);

@@ -18,7 +18,7 @@ const routes = {
   changes_requested: { start: "running" },
   paused: { resume: "running" },
   done: {},
-  failed: { retry: "ready" },
+  failed: { retry: "ready", retry_review: "reviewing" },
 } as const satisfies Record<TaskStatus, Record<string, TaskStatus>>;
 
 export type TaskEvent = { [S in TaskStatus]: keyof typeof routes[S] }[TaskStatus];

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Sse } from "@nestjs/common";
 import {
-  CliConcurrency, CreateProjectRequest, EditPlanTaskRequest, ProjectParams, RequestChangesRequest,
+  AskLeadRequest, CliConcurrency, CreateProjectRequest, EditPlanTaskRequest, ProjectParams, RequestChangesRequest,
   RuleContent, RuleParams, SettingsRoles, StopRunRequest, SubmitPlanRequest, TaskParams,
 } from "@agent-team/shared";
 import { emptyBody, parse } from "./http.js";
@@ -44,8 +44,7 @@ export class ProjectsController {
   @Post(":id/plan/ask-lead")
   @HttpCode(200)
   askLead(@Param() params: unknown, @Body() body: unknown) {
-    emptyBody(body);
-    return this.projects.askLead(parse(ProjectParams, params).id);
+    return this.projects.askLead(parse(ProjectParams, params).id, parse(AskLeadRequest, body === undefined ? {} : body).note);
   }
 
   @Post(":id/tasks/:taskId/approve")

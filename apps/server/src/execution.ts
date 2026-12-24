@@ -2,7 +2,7 @@ import { appendFileSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Queue, Worker, createNodeRedisClient } from "bullmq";
-import { and, asc, eq, inArray, isNotNull, lte } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or } from "drizzle-orm";
 import { CliKind } from "@agent-team/shared";
 import { killProcessTree, processIdentity, type AgentRunner } from "@agent-team/adapters";
 import type { PoolClient } from "pg";
@@ -219,19 +219,21 @@ export class Execution implements PhaseExecutionPort {
       const pending = await tx.select({ taskId: runs.taskId }).from(runs)
         .where(and(eq(runs.projectId, projectId), inArray(runs.status, ["queued", "running"])));
       const pendingIds = new Set(pending.map(run => run.taskId));
-      let occupied = members.filter(member => member.status !== "ready" && member.status !== "changes_requested").length;
+      let occupied = members.filter(member => pendingIds.has(member.id) || member.status === "paused").length;
       const changed: string[] = [];
-      for (const member of members) {
+      const starting = members.filter(member => member.status === "ready" || member.status === "changes_requested");
+      const continuing = members.filter(member => member.status !== "ready" && member.status !== "changes_requested");
+      for (const member of [...continuing, ...starting]) {
         if (pendingIds.has(member.id) || member.status === "paused") continue;
+        if (occupied >= project.limits.maxParallelTasks) break;
         let task = member;
         if (task.status === "ready" || task.status === "changes_requested") {
-          if (occupied >= project.limits.maxParallelTasks) continue;
           const [started] = await tx.update(tasks).set(nextState(member, "start")).where(eq(tasks.id, task.id)).returning();
           task = started!;
           changed.push(task.id);
           if (task.status === "failed") continue;
-          occupied++;
         }
+        occupied++;
         const kind = task.status === "running" ? "work" : task.status === "verifying" ? "verify" : "review";
         await tx.insert(runs).values({ projectId, taskId: task.id, kind,
           cli: kind === "review" ? task.reviewer : task.cli, attempt: task.attempts });
@@ -337,6 +339,19 @@ export class Execution implements PhaseExecutionPort {
       if (task && result.event && run.kind !== "lead") {
         const [current] = await tx.select().from(tasks).where(eq(tasks.id, task.id));
         if (current?.status !== phase[run.kind]) return;
+        if (run.kind === "review" && (result.errorKind === "process" || result.errorKind === "timeout")) {
+          const [previous] = await tx.select().from(runs)
+            .where(and(eq(runs.taskId, task.id), ne(runs.id, run.id), ne(runs.status, "paused"),
+              or(isNull(runs.errorKind), ne(runs.errorKind, "interrupted"))))
+            .orderBy(desc(runs.createdAt), desc(runs.id)).limit(1);
+          if (previous?.kind !== "review" || (previous.errorKind !== "process" && previous.errorKind !== "timeout")) {
+            const note = result.note + " Đã lên lịch thử lại bước đánh giá.";
+            await tx.insert(runs).values({ projectId: project.id, taskId: task.id, kind: "review", cli: run.cli, attempt: run.attempt });
+            await tx.update(tasks).set({ note }).where(eq(tasks.id, task.id));
+            await tx.insert(activity).values({ projectId: project.id, taskId: task.id, text: note, tone: "amber" });
+            return;
+          }
+        }
         const state = nextState(current, result.event);
         const note = state.status === "failed" && (result.event === "verify_failed" || result.event === "request_changes")
           ? "Đã hết số lần thử. " + result.note : result.note;

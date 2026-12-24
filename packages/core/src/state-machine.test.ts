@@ -3,6 +3,12 @@ import { transition, type TaskState, type TaskEvent } from "./state-machine.js";
 const ready: TaskState = { status: "ready", attempts: 0, maxAttempts: 2 };
 const run = (...events: TaskEvent[]) => events.reduce<TaskState>(transition, ready);
 
+it("can retry review of a verified candidate without consuming a work attempt", () => {
+  const failed = run("start", "submitted", "verified", "fail");
+  expect(transition(failed, "retry_review")).toEqual({ ...failed, status: "reviewing" });
+  expect(() => transition(ready, "retry_review")).toThrow();
+});
+
 it("requires plan approval, dependencies, verification, QA and human approval", () => {
   const draft = { ...ready, status: "draft" } as const;
   expect(transition(draft, "approve_plan")).toEqual(ready);
