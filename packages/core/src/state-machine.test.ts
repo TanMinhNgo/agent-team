@@ -31,3 +31,8 @@ it("rejects skipped gates and invalid counters", () => {
   expect(() => run("start", "submitted", "verified", "approve")).toThrow();
   expect(() => transition({ ...ready, attempts: -1 }, "start")).toThrow();
 });
+
+it("resets attempts when a human retries a failed task", () => {
+  expect(transition({ ...ready, status: "failed", attempts: 2 }, "retry")).toEqual(ready);
+  expect(() => transition(ready, "retry")).toThrow("Invalid transition");
+});

@@ -18,7 +18,7 @@ const routes = {
   changes_requested: { start: "running" },
   paused: { resume: "running" },
   done: {},
-  failed: {},
+  failed: { retry: "ready" },
 } as const satisfies Record<TaskStatus, Record<string, TaskStatus>>;
 
 export type TaskEvent = { [S in TaskStatus]: keyof typeof routes[S] }[TaskStatus];
@@ -38,7 +38,7 @@ export function transition(task: TaskState, event: TaskEvent): TaskState {
   if ((event === "start" || next === "changes_requested") && attempts >= maxAttempts) next = "failed";
   const result: TaskState = {
     ...rest, status: next, maxAttempts,
-    attempts: attempts + Number(event === "start" && next === "running"),
+    attempts: event === "retry" ? 0 : attempts + Number(event === "start" && next === "running"),
   };
   if (next === "paused" && (status === "running" || status === "reviewing")) result.pausedFrom = status;
   return result;
