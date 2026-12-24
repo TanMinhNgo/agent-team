@@ -21,7 +21,7 @@ type Cli = keyof typeof bins;
 const flags: Record<Cli, string[]> = {
   claude: [...stream, "--verbose", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools", "Read,Edit,Write,Bash",
     "--allowedTools", "Read", "Edit", "Write", "Bash(npm test:*)"],
-  codex: ["--ask-for-approval", "never", "exec", "--ignore-user-config", "--sandbox", "workspace-write", "--ephemeral", "--json", "-"],
+  codex: ["--ask-for-approval", "never", "exec", "--ignore-user-config", "-c", 'windows.sandbox="elevated"', "--sandbox", "workspace-write", "--ephemeral", "--json", "-"],
   // Cursor's OS sandbox is unavailable on Windows. Use project permissions instead.
   cursor: [...stream, "--trust"],
   agy: ["--output-format", "stream-json", "--mode", "accept-edits", "--sandbox", "--input-format", "stream-json",
@@ -163,7 +163,7 @@ for (const cli of clis) {
     }
     const [file, ...prefix] = invocation;
     const args = [...prefix, ...flags[cli]];
-    const input = cli === "agy" ? JSON.stringify({ event: "user", message: { content: prompt } }) : prompt;
+    const input = cli === "agy" ? JSON.stringify({ event: "user", message: { content: prompt + " Use your file tools to read and write files; npm test is the only shell command you are allowed to run." } }) : prompt;
     const result = await runCliProcess(file, args, { cwd, env: runEnv, input: input + "\n", timeoutMs: 240000 });
     if (result.cleanupFailed) console.warn(cli + ": could not terminate the entire process tree");
     const { stdout, stderr } = result;

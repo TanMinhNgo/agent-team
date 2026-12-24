@@ -79,9 +79,9 @@ on quota exhaustion `queue.pause()` then scheduled `resume()`; on boot reconcile
 
 Known traps:
 - Cursor `agent` is a **PowerShell script**: spawn `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <abs path> ...`. Always resolve absolute paths (the name `agent` is generic). Hooks imported from Claude Code can silently block every tool call — watch for `rejected` events.
-- `agy`: on a soft permission deny it still exits 0 and reports only on stderr. It may print nothing when stdout is not a TTY → fall back to `node-pty` (`@lydell/node-pty` has Windows prebuilds; add it only if needed).
+- `agy`: a soft permission denial can exit 0 with a SUCCESS result, empty response, and nonempty denied_actions. Treat that outcome as rejected. In the spike prompt, require file tools and allow only npm test in the shell. It may print nothing when stdout is not a TTY → fall back to `node-pty` (`@lydell/node-pty` has Windows prebuilds; add it only if needed).
 - `agy` headless waits for global MCP servers, which can open OAuth browser tabs. Set `HOME` and `USERPROFILE` for the child to a temporary profile with an empty MCP config.
-- `codex` can emit `turn.completed` while inherited pipes stay open. Use `--ignore-user-config` and allow a short grace period before terminating the process tree.
+- `codex` can emit `turn.completed` while inherited pipes stay open. Use `--ignore-user-config` with `-c windows.sandbox="elevated"` to preserve Windows workspace writes, and allow a short grace period before terminating the process tree.
 - Long prompts go through stdin or a file, never argv (Windows quoting).
 
 ## Working rules

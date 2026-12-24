@@ -5,6 +5,13 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined;
 }
 
+function isAgyDenial(record: Record<string, unknown>): boolean {
+  const result = asRecord(record.result);
+  return record.event === "result" && result?.status === "SUCCESS" &&
+    Array.isArray(result.denied_actions) && result.denied_actions.length > 0 &&
+    (result.response == null || (typeof result.response === "string" && !result.response.trim()));
+}
+
 export function terminalOutcome(line: string): "success" | "failure" | undefined {
   let record;
   try { record = asRecord(JSON.parse(line)); } catch { return undefined; }
@@ -12,7 +19,7 @@ export function terminalOutcome(line: string): "success" | "failure" | undefined
   if (record.type === "turn.completed") return "success";
   if (record.type === "turn.failed") return "failure";
   if (record.type !== "result" && record.event !== "result") return undefined;
-  return record.is_error === true || asRecord(record.result)?.status === "ERROR" ||
+  return isAgyDenial(record) || record.is_error === true || asRecord(record.result)?.status === "ERROR" ||
     (typeof record.subtype === "string" && /^error(?:_|$)/.test(record.subtype))
     ? "failure" : "success";
 }
@@ -34,7 +41,7 @@ export function parseLine(line: string): AgentEvent {
     }
     const event = AgentEvent.safeParse(data);
     if (event.success) return event.data;
-    if (record.type === "rejected" || record.subtype === "rejected" ||
+    if (isAgyDenial(record) || record.type === "rejected" || record.subtype === "rejected" ||
         record.event === "rejected" || (result?.rejected != null && result.rejected !== false) ||
         (record.type === "tool_call" && /"rejected"\s*:\s*\{/.test(line))) {
       return { type: "rejected", reason: line };

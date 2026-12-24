@@ -58,3 +58,12 @@ it("recognizes Antigravity errors and Cursor rejections", () => {
   expect(parseLine('{"type":"tool_call","tool_call":{"shellToolCall":{"result":{"rejected":{}}}}}').type).toBe("rejected");
   expect(parseLine('{"type":"tool_call","result":{"rejected":false}}').type).toBe("raw");
 });
+
+it("rejects an empty agy success with denied actions", () => {
+  const result = { status: "SUCCESS", response: "", denied_actions: [{ tool: "shell" }] };
+  const line = JSON.stringify({ event: "result", result });
+  expect(terminalOutcome(line)).toBe("failure");
+  expect(parseLine(line).type).toBe("rejected");
+  expect(terminalOutcome(JSON.stringify({ event: "result", result: { ...result, response: "Done" } })))
+    .toBe("success");
+});
