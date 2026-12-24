@@ -20,8 +20,7 @@
     "test": "vitest run",
     "spike": "tsx scripts/spike-cli.ts",
     "dev:server": "tsc -b && node apps/server/dist/main.js",
-    "test:integration": "vitest run --config vitest.integration.config.ts",
-    "db:seed": "tsc -b && node apps/server/dist/db-seed.js"
+    "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

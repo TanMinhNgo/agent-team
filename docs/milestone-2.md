@@ -39,7 +39,7 @@ The backend is available at `http://127.0.0.1:4000/api`. The schemas and matchin
 | POST | `/projects/:id/plan` | `SubmitPlanRequest` | 201 `ProjectPlan` | `NOT_FOUND`, `CONFLICT`, `INVALID_PLAN` |
 | PATCH | `/projects/:id/plan/tasks/:taskId` | `EditPlanTaskRequest` | 200 `ProjectPlan` | `NOT_FOUND`, `CONFLICT`, `INVALID_PLAN` |
 | POST | `/projects/:id/plan/approve` | `EmptyRequest` | 200 `ProjectSummary` | `NOT_FOUND`, `CONFLICT`, `INVALID_PLAN` |
-| POST | `/projects/:id/plan/ask-lead` | `EmptyRequest` | 200 `ProjectSummary` | `NOT_FOUND`, `CONFLICT` |
+| POST | `/projects/:id/plan/ask-lead` | `AskLeadRequest` with optional `note` | 200 `ProjectSummary` | `NOT_FOUND`, `CONFLICT` |
 | POST | `/projects/:id/tasks/:taskId/approve` | `EmptyRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
 | POST | `/projects/:id/tasks/:taskId/request-changes` | `RequestChangesRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
 | POST | `/projects/:id/tasks/:taskId/retry` | `EmptyRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
@@ -65,7 +65,7 @@ Path parameters use `ProjectParams`, `TaskParams` or `RuleParams` as appropriate
 
 ### Local verification
 
-Run `npm run infra:up`, `npm run db:migrate`, `npm run db:seed` and `npm run dev:server` from the repository root. The seed adds two sample projects once in the local development database. Use `npm test` for unit tests and `npm run test:integration` for REST, SSE and Postgres checks. Integration creates and migrates `agent_team_test` on the local Postgres instance configured in `.env`.
+Run `npm run infra:up`, `npm run db:migrate` and `npm run dev:server` from the repository root. Use `npm test` for unit tests and `npm run test:integration` for REST, SSE and Postgres checks. Integration creates and migrates `agent_team_test` on the local Postgres instance configured in `.env`.
 
 ## Phase B execution
 
