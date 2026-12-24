@@ -28,3 +28,44 @@ The server can start processes and write to disk, so any web page the user visit
 
 ## Open points
 - `failed` has no way out in `packages/core`; add a human-only `retry` event (back to `ready`, attempts reset).
+
+## Phase A API contract
+
+The backend is available at `http://127.0.0.1:4000/api`. The schemas and matching types below are exported by `@agent-team/shared`. Set `SERVER_PORT` or `WEB_ORIGIN` in `.env` when using different local ports. Browser writes must send the configured origin, which defaults to `http://localhost:3000`, and use JSON when sending a body. Server-side fetches that write must forward that origin explicitly. Every route uses an empty query schema. Routes with `EmptyRequest` accept an omitted body or `{}`.
+
+| Method | Path under `/api` | Request body | Success | Additional error codes |
+|---|---|---|---|---|
+| GET | `/projects` | `EmptyRequest` | 200 `ProjectList` | |
+| POST | `/projects` | `CreateProjectRequest` | 201 `ProjectSummary` | `INVALID_REPO_PATH` |
+| GET | `/projects/:id` | `EmptyRequest` | 200 `ProjectDetail` | `NOT_FOUND` |
+| GET | `/projects/:id/plan` | `EmptyRequest` | 200 `ProjectPlan` | `NOT_FOUND` |
+| POST | `/projects/:id/plan` | `SubmitPlanRequest` | 201 `ProjectPlan` | `NOT_FOUND`, `CONFLICT`, `INVALID_PLAN` |
+| PATCH | `/projects/:id/plan/tasks/:taskId` | `EditPlanTaskRequest` | 200 `ProjectPlan` | `NOT_FOUND`, `CONFLICT`, `INVALID_PLAN` |
+| POST | `/projects/:id/plan/approve` | `EmptyRequest` | 200 `ProjectSummary` | `NOT_FOUND`, `CONFLICT`, `INVALID_PLAN` |
+| POST | `/projects/:id/plan/ask-lead` | `EmptyRequest` | 200 `ProjectSummary` | `NOT_FOUND`, `CONFLICT` |
+| POST | `/projects/:id/tasks/:taskId/approve` | `EmptyRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
+| POST | `/projects/:id/tasks/:taskId/request-changes` | `RequestChangesRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
+| POST | `/projects/:id/tasks/:taskId/retry` | `EmptyRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
+| POST | `/projects/:id/tasks/:taskId/resume` | `EmptyRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
+| POST | `/projects/:id/tasks/:taskId/stop` | `StopRunRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
+| GET | `/projects/:id/stream` | `EmptyRequest` | 200 SSE `ProjectStreamMessage` | `NOT_FOUND` |
+| GET | `/settings` | `EmptyRequest` | 200 `SettingsView` | |
+| PUT | `/settings/roles` | `SettingsRoles` | 200 `SettingsRoles` | |
+| PUT | `/settings/concurrency` | `CliConcurrency` | 200 `CliConcurrency` | |
+| PUT | `/settings/rules/:layer` | `RuleContent` | 200 `RuleContent` | |
+| GET | `/status` | `EmptyRequest` | 200 `StatusView` | |
+
+Path parameters use `ProjectParams`, `TaskParams` or `RuleParams` as appropriate. Error responses use `ApiErrorResponse` with `code`, `message` and optional `issues`. Any route can return `BAD_HOST` or `BAD_ORIGIN` (403), `VALIDATION_ERROR` (400), `BODY_TOO_LARGE` (413) or `INTERNAL_ERROR` (500). Additional route errors are `INVALID_REPO_PATH` (400), `NOT_FOUND` (404), `CONFLICT` (409) and `INVALID_PLAN` (422).
+
+### Web integration
+
+- Projects start in `planning`. A plan submitted through the REST API moves the project to `plan_review`. Plan approval moves it to `running` with root tasks ready and dependent tasks blocked. Asking the Lead again returns it to `planning`. Hide the prior draft while waiting for its replacement. The plan endpoint returns 404 in this phase.
+- Use `TaskView.id` (UUID) for task URLs, task detail dependencies and feed links. Use `TaskView.specId` for display labels and to match `ProjectPlan.tasks[].id`. Dependencies in the plan payload reference its own spec IDs. Pass the selected `RunView.id` in the stop body.
+- Render timestamps from ISO UTC strings. Task detail includes the latest 100 run events across the project, the latest 100 activity items and optional checks, files and review evidence. CLI queue counts in `/status` come from recorded runs. Postgres and Redis health are reported independently.
+- EventSource uses its default `message` handler. Parse each JSON frame with `ProjectStreamMessage`. The frames carry `connected` with `projectId`, `heartbeat` with `ts` every 15 seconds, `project.updated` with `projectId`, or `task.updated` with `projectId` and `taskId`. Refetch the current project when connecting or receiving an update. Refetch the plan too if its screen is open. The in-process stream delivers invalidation messages without replay.
+- Settings writes replace one validated file at a time. Roles live in `config/roles.yaml`, concurrency in `config/concurrency.yaml`, and rule text in `config/rules/{global,role,project}.md`.
+- CLI execution, verifier work, merge and queue scheduling attach to the Phase B execution port. In Phase A, task approval records the decision and updates the task and dependency states.
+
+### Local verification
+
+Run `npm run infra:up`, `npm run db:migrate`, `npm run db:seed` and `npm run dev:server` from the repository root. The seed adds two sample projects once in the local development database. Use `npm test` for unit tests and `npm run test:integration` for REST, SSE and Postgres checks. Integration creates and migrates `agent_team_test` on the local Postgres instance configured in `.env`.
