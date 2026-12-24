@@ -15,6 +15,10 @@ export function terminalOutcome(line: string): "success" | "failure" | undefined
   let record;
   try { record = asRecord(JSON.parse(line)); } catch { return undefined; }
   if (!record) return undefined;
+  return recordOutcome(record);
+}
+
+function recordOutcome(record: Record<string, unknown>) {
   if (record.type === "rate_limit_event" && isQuotaRejection(record)) return "failure";
   if (record.type === "turn.completed") return "success";
   if (record.type === "turn.failed") return "failure";
@@ -96,8 +100,7 @@ function parseRecord(record: Record<string, unknown> | undefined, line: string):
       const name = record.name ?? asRecord(record.tool_call)?.name;
       if (typeof name === "string" && name.trim()) return AgentEvent.parse({ type: "tool", name, payload: record });
     }
-    if (record.type === "turn.completed" || (record.type === "result" && (record.is_error === false || record.subtype === "success")) ||
-        (record.event === "result" && result?.status === "SUCCESS")) {
+    if (recordOutcome(record) === "success") {
       return AgentEvent.parse({ type: "result", payload: result ?? record });
     }
     if (record.type === "thread.started" || record.subtype === "init" || record.event === "init") {

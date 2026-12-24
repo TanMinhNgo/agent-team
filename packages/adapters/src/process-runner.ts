@@ -104,12 +104,13 @@ export function runCliProcess(file: string, args: string[], options: Options) {
       try { if (child.pid !== undefined) options.onPid?.(child.pid); } catch (error) { stop(Error(String(error))); }
     });
     lines?.on("line", line => {
-      if (finished || outcome) return;
-      outcome = terminalOutcome(line);
-      if (outcome) {
+      if (finished) return;
+      const terminal = terminalOutcome(line);
+      if (terminal && !outcome) {
         clearTimeout(timer);
         timer = setTimeout(() => stop(), options.graceMs ?? TERMINAL_GRACE_MS);
       }
+      outcome = terminal ?? outcome;
     });
 
     function finish(status: number | null, timedOut: boolean, error?: Error, cleanupFailed?: boolean, processAlive?: boolean) {
@@ -210,14 +211,14 @@ export function runCliPty(file: string, args: string[], options: Options): Retur
         if (bytes > 32 * 1024 * 1024) throw Error("CLI output exceeded 32 MiB");
         chunks.push(buffer);
         options.onChunk?.("stdout", buffer);
-        if (outcome) return;
         const lines = (partial + clean).split("\n");
         partial = lines.pop()!;
-        outcome = lines.map(terminalOutcome).find(Boolean);
-        if (outcome) {
+        const terminal = lines.map(terminalOutcome).findLast(Boolean);
+        if (terminal && !outcome) {
           clearTimeout(timer);
           timer = setTimeout(() => stop(), options.graceMs ?? TERMINAL_GRACE_MS);
         }
+        outcome = terminal ?? outcome;
       } catch (error) {
         stop(Error(String(error)));
       }
@@ -232,7 +233,7 @@ export function runCliPty(file: string, args: string[], options: Options): Retur
       dataListener.dispose();
       exitListener.dispose();
       resolve({ stdout: Buffer.concat(chunks), stderr: Buffer.alloc(0), status,
-        outcome: outcome ?? terminalOutcome(partial), timedOut, error });
+        outcome: terminalOutcome(partial) ?? outcome, timedOut, error });
     }
     function stop(error?: Error) {
       if (finished) return;

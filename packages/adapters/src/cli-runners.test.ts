@@ -11,6 +11,34 @@ it("passes an explicit environment allowlist to child processes", () => {
     .toEqual({ Path: "tools", SystemRoot: "system" });
 });
 
+it.each([
+  { late: undefined, expected: undefined },
+  { late: { type: "error", message: "Stream failed after the answer" }, expected: "process" },
+  { late: { type: "rejected", reason: "Command denied" }, expected: "permissions" },
+])("classifies errors in stream order ($expected)", async ({ late, expected }) => {
+  const dir = await mkdtemp(join(tmpdir(), "agent-team-reconnect-"));
+  try {
+    const file = join(dir, "agent.mjs");
+    const events = [
+      { type: "error", message: "Reconnecting... 2/5 (stream disconnected ...)" },
+      { type: "rate_limit_event", rate_limit_info: { status: "rejected" } },
+      { type: "item.completed", item: { type: "agent_message", text: "The task was completed." } },
+      { type: "turn.completed", usage: { input_tokens: 20, output_tokens: 6 } },
+      ...(late ? [late] : []),
+    ];
+    await writeFile(file, "console.log(" + JSON.stringify(events.map(event => JSON.stringify(event)).join("\n")) + ");");
+    vi.stubEnv("CODEX_CLI_PATH", file);
+    const stream = agentRunners.codex.run({ cwd: dir, prompt: "Work", allowedTools: ["Read"] });
+    expect(await stream.next()).toMatchObject({ value: { type: "error", message: events[0]!.message } });
+    let item = await stream.next();
+    while (!item.done) item = await stream.next();
+    expect(item.value).toEqual({ exitCode: 0, errorKind: expected });
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}, 20_000);
+
 it("limits Claude tool exposure and strips shell and write rules from read-only roles", () => {
   const allowed = ["Read", "Grep", "Write", "Bash(npm test:*)"];
   const args = permissionArgs("claude", allowed, true);

@@ -114,10 +114,18 @@ class CliRunner implements AgentRunner {
       let completed: RunOutcome | undefined;
       let rejected = false;
       let errorMessage = "";
+      let quotaReported = false;
       const enqueue = (events: AgentEvent[]) => {
         for (const event of events) {
           if (event.type === "rejected") rejected = true;
-          if (event.type === "error") errorMessage = event.message;
+          if (event.type === "result") {
+            errorMessage = "";
+            quotaReported = false;
+          }
+          if (event.type === "error") {
+            errorMessage = event.message;
+            quotaReported ||= quota.test(event.message);
+          }
           if (event.type !== "raw") pending.push(event);
         }
         wake?.();
@@ -145,8 +153,8 @@ class CliRunner implements AgentRunner {
         const stderr = result.stderr.toString();
         let errorKind: RunErrorKind | undefined;
         if (signal.aborted) errorKind = "stopped";
-        else if (quota.test(errorMessage) || (!result.outcome || result.outcome === "failure") && quota.test(stderr)) errorKind = "quota";
         else if (rejected || this.cli === "agy" && /tool.*(?:denied|not allowed|requires approval)/i.test(stderr)) errorKind = "permissions";
+        else if (result.outcome !== "success" && (quotaReported || quota.test(stderr))) errorKind = "quota";
         else if (result.timedOut) errorKind = "timeout";
         else if (result.error || result.processAlive || errorMessage || result.outcome !== "success" ||
           result.status !== null && result.status !== 0) errorKind = "process";
