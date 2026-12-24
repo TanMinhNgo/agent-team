@@ -3,7 +3,9 @@ import { createRequire } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { parseLine } from "../packages/adapters/src/stream-parser.js";
+import { stripVTControlCharacters } from "node:util";
+import { parseLine, terminalOutcome } from "../packages/adapters/src/stream-parser.js";
+import { TERMINAL_GRACE_MS, killProcessTree, runCliProcess } from "./spike-process.js";
 
 const fixtures = resolve(process.env.SPIKE_FIXTURES_DIR || "logs/spike-fixtures");
 mkdirSync(fixtures, { recursive: true });
@@ -84,17 +86,35 @@ function inspect(stdout: string) {
 async function retryWithPty(file: string, args: string[], cwd: string, input: string) {
   const requireAdapter = createRequire(new URL("../packages/adapters/package.json", import.meta.url));
   const pty = requireAdapter("@lydell/node-pty");
-  return new Promise<{ output: string; status: number }>((resolve, reject) => {
+  return new Promise<{
+    output: string;
+    status: number | null;
+    outcome: ReturnType<typeof terminalOutcome>;
+  }>((resolve, reject) => {
     const child = pty.spawn(file, args, { cwd, env, cols: 240, rows: 40 });
     let output = "";
-    const timer = setTimeout(() => {
-      reject(Error("PTY timeout"));
-      child.kill();
-    }, 120000);
-    child.onData((chunk: string) => { output += chunk; });
+    let partial = "";
+    let outcome: ReturnType<typeof terminalOutcome>;
+    function stop() {
+      if (!killProcessTree(child.pid)) child.kill();
+      if (outcome) resolve({ output, status: null, outcome });
+      else reject(Error("PTY timeout"));
+    }
+    let timer = setTimeout(stop, 120000);
+    child.onData((chunk: string) => {
+      output += chunk;
+      if (outcome) return;
+      const lines = (partial + chunk).split("\n");
+      partial = lines.pop()!;
+      outcome = lines.map(line => terminalOutcome(stripVTControlCharacters(line))).find(Boolean);
+      if (outcome) {
+        clearTimeout(timer);
+        timer = setTimeout(stop, TERMINAL_GRACE_MS);
+      }
+    });
     child.onExit(({ exitCode }: { exitCode: number }) => {
       clearTimeout(timer);
-      resolve({ output, status: exitCode });
+      resolve({ output, status: exitCode, outcome: outcome ?? terminalOutcome(stripVTControlCharacters(partial)) });
     });
     child.write(input + "\r\x1a\r");
   });
@@ -135,31 +155,33 @@ for (const cli of clis) {
     const [file, ...prefix] = invocation;
     const args = [...prefix, ...flags[cli]];
     const input = cli === "agy" ? JSON.stringify({ event: "user", message: { content: prompt } }) : prompt;
-    const result = spawnSync(file, args, { cwd, env, input: input + "\n", windowsHide: true,
-      timeout: 240000, maxBuffer: 32 * 1024 * 1024 });
-    const stdout = result.stdout ?? Buffer.alloc(0);
-    const stderr = result.stderr ?? Buffer.alloc(0);
+    const result = await runCliProcess(file, args, { cwd, env, input: input + "\n", timeoutMs: 240000 });
+    if (result.cleanupFailed) console.warn(cli + ": could not terminate the entire process tree");
+    const { stdout, stderr } = result;
     save(cli, "ndjson", stdout);
     save(cli, "stderr.txt", stderr);
     let status = result.status;
     let output = stdout.toString();
-    if (!result.error && !stdout.length && !stderr.length) {
+    let outcome = result.outcome;
+    if (!result.timedOut && !result.error && !stdout.length && !stderr.length) {
       const retry = await retryWithPty(file, args, cwd, input);
       save(cli, "pty.txt", retry.output);
       output = retry.output;
       status = retry.status;
+      outcome = retry.outcome;
     }
     const info = inspect(output);
     ({ json, session } = info);
     const diagnostic = stderr.toString().trim();
-    if (info.rejected) error = "rejected";
-    else if (result.error && "code" in result.error && result.error.code === "ETIMEDOUT") error = "timeout after 240s";
+    if (result.timedOut) error = "timeout after 240s";
+    else if (info.rejected) error = "rejected";
     else if (result.error) error = result.error.message;
     else if (info.detail) error = info.detail;
     else if (cli === "agy" && /denied|deny|rejected|not allowed|permission required/i.test(diagnostic)) {
       error = "permission denied (exit " + status + ")";
     }
-    else if (status !== 0) {
+    else if (outcome === "failure") error = "CLI error event";
+    else if (!outcome && status !== 0) {
       const reason = diagnostic.split(/\r?\n/).find(s => /error:|invalid project config/i.test(s)) ?? diagnostic;
       error = ("exit " + status + " " + reason.slice(0, 120)).trim();
     }
