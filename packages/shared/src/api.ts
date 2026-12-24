@@ -126,3 +126,6 @@ export type StatusView = z.infer<typeof StatusView>;
 export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
 export type ApiErrorResponse = z.infer<typeof ApiErrorResponse>;
 export type ProjectStreamMessage = z.infer<typeof ProjectStreamMessage>;
+
+export const StopRunRequest = z.strictObject({ runId: uid });
+export type StopRunRequest = z.infer<typeof StopRunRequest>;

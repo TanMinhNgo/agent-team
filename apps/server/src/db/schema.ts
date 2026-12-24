@@ -1,4 +1,4 @@
-import { CliKind, RunStatus, TaskStatus } from "@agent-team/shared";
+import { CliKind, ProjectPhase, RunStatus, TaskStatus, type ProjectLimits, type TaskEvidence } from "@agent-team/shared";
 import { sql } from "drizzle-orm";
 import {
   check, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey,
@@ -8,6 +8,7 @@ import {
 export const taskStatus = pgEnum("task_status", TaskStatus.enum);
 export const runStatus = pgEnum("run_status", RunStatus.enum);
 export const cliKind = pgEnum("cli_kind", CliKind.enum);
+export const projectPhase = pgEnum("project_phase", ProjectPhase.enum);
 const id = () => uuid("id").defaultRandom().primaryKey();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
 
@@ -16,6 +17,13 @@ export const projects = pgTable("projects", {
   name: text("name").notNull(),
   repoPath: text("repo_path").notNull(),
   idea: text("idea").notNull(),
+  phase: projectPhase("phase").notNull().default("planning"),
+  repoMode: text("repo_mode", { enum: ["existing", "new"] }).notNull().default("existing"),
+  baseBranch: text("base_branch").notNull().default("main"),
+  leadCli: cliKind("lead_cli").notNull().default("claude"),
+  leadNotes: text("lead_notes").array().notNull().default(sql`ARRAY[]::text[]`),
+  constraints: text("constraints").array().notNull().default(sql`ARRAY[]::text[]`),
+  limits: jsonb("limits").$type<ProjectLimits>().notNull().default({ maxParallelTasks: 4 }),
   createdAt: createdAt(),
 });
 
@@ -25,6 +33,13 @@ export const tasks = pgTable("tasks", {
   specId: text("spec_id").notNull(),
   title: text("title").notNull(),
   role: text("role").notNull(),
+  goal: text("goal").notNull().default(""),
+  cli: cliKind("cli").notNull().default("codex"),
+  reviewer: cliKind("reviewer").notNull().default("claude"),
+  note: text("note"),
+  branch: text("branch"),
+  mergedSha: text("merged_sha"),
+  evidence: jsonb("evidence").$type<TaskEvidence>(),
   acceptanceCriteria: text("acceptance_criteria").array().notNull(),
   status: taskStatus("status").notNull().default("draft"),
   pausedFrom: taskStatus("paused_from"),
@@ -54,6 +69,9 @@ export const runs = pgTable("runs", {
   taskId: uuid("task_id").notNull().references(() => tasks.id),
   cli: cliKind("cli").notNull(),
   sessionId: text("session_id"),
+  kind: text("kind", { enum: ["work", "review"] }).notNull().default("work"),
+  attempt: integer("attempt").notNull().default(1),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
   pid: integer("pid"),
   status: runStatus("status").notNull().default("queued"),
   exitCode: integer("exit_code"),
@@ -87,5 +105,17 @@ export const approvals = pgTable("approvals", {
   note: text("note"),
   createdAt: createdAt(),
 }, t => [
+  foreignKey({ columns: [t.projectId, t.taskId], foreignColumns: [tasks.projectId, tasks.id] }),
+]);
+
+export const activity = pgTable("activity", {
+  id: id(),
+  projectId: uuid("project_id").notNull().references(() => projects.id),
+  taskId: uuid("task_id"),
+  text: text("text").notNull(),
+  tone: text("tone", { enum: ["green", "amber", "red", "blue"] }).notNull(),
+  ts: timestamp("ts", { withTimezone: true }).defaultNow().notNull(),
+}, t => [
+  index("activity_project_ts_idx").on(t.projectId, t.ts),
   foreignKey({ columns: [t.projectId, t.taskId], foreignColumns: [tasks.projectId, tasks.id] }),
 ]);

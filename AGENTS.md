@@ -31,7 +31,7 @@ Explain things to the user in Vietnamese. Code, identifiers, comments and commit
 - **npm workspaces only** (no pnpm/yarn). Internal deps use `"*"`, never `workspace:*`.
 - TypeScript strict (`tsconfig.base.json`), Node 20+ (machine has Node 24), ESM (`"type": "module"`, NodeNext → relative imports need `.js`).
 - `typescript` is pinned to `~5.9` everywhere (`tsc -b` with project references). Do not move to 7.x: it has no JS API, which breaks typescript-eslint.
-- `apps/server`: NestJS later (M2; **not installed yet**). Drizzle ORM (node-postgres) + drizzle-kit are installed.
+- `apps/server`: NestJS REST and SSE (M2 Phase A), Drizzle ORM (node-postgres) and drizzle-kit.
 - `apps/web`: Next.js 16 App Router + Tailwind 4. Realtime will be SSE.
 - Postgres 17 + Drizzle. Redis 7 + BullMQ (BullMQ not installed until the worker milestone).
 - Zod 4 for every shared schema. Vitest for tests.
