@@ -1,4 +1,4 @@
-import { readdir, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { CreateProjectRequest } from "@agent-team/shared";
 import { ApiError } from "./http.js";
@@ -12,12 +12,14 @@ export async function repoPath({ repoPath: input, repoMode, baseBranch }: Create
   }
   const invalid = () => new ApiError(400, "INVALID_REPO_PATH",
     "Use an absolute local Git repository path or an empty new directory with an existing parent");
+  const isLocal = (path: string) => process.platform !== "win32" || /^[a-z]:[/\\][^:]*$/i.test(path);
   if (!isAbsolute(input) || /[\x00-\x1f]/.test(input) ||
-      (process.platform === "win32" && !/^[a-z]:[/\\][^:]*$/i.test(input))) throw invalid();
+      !isLocal(input)) throw invalid();
   try {
     const path = resolve(input);
     if (repoMode === "existing") {
       const canonical = await realpath(path);
+      if (!isLocal(canonical)) throw invalid();
       const git = await stat(join(canonical, ".git"));
       if (!git.isDirectory() && !git.isFile()) throw invalid();
       return canonical;
@@ -26,11 +28,14 @@ export async function repoPath({ repoPath: input, repoMode, baseBranch }: Create
       if (error.code !== "ENOENT") throw error;
     });
     if (canonical) {
-      if ((await readdir(canonical)).length > 0) throw invalid();
+      if (!isLocal(canonical) || (await readdir(canonical)).length > 0) throw invalid();
       return canonical;
     }
+    const danglingEntry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
     const parent = await realpath(dirname(path));
-    if (!(await stat(parent)).isDirectory()) throw invalid();
+    if (danglingEntry || !isLocal(parent) || !(await stat(parent)).isDirectory()) throw invalid();
     return join(parent, basename(path));
   } catch {
     throw invalid();

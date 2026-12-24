@@ -87,8 +87,8 @@ const task = (id: string, dependsOn: string[] = []): ApiPlanTask => ({
   id, title: "Task " + id, goal: "Write code", role: "dev-be", cli: "codex",
   reviewer: "claude", acceptanceCriteria: ["Test passes"], maxAttempts: 3, dependsOn,
 });
-async function create() {
-  const response = await call("/projects", "POST", input());
+async function create(body = input()) {
+  const response = await call("/projects", "POST", body);
   expect(response.status).toBe(201);
   const row = ProjectSummary.parse(await response.json());
   owned.push(row.id);
@@ -117,6 +117,9 @@ it("checks Host and Origin, handles CORS and rejects invalid requests", async ()
   await error(await call("/projects", "POST", input(), null), 403, "BAD_ORIGIN");
   await error(await call("/projects", "POST", { ...input(), extra: true }), 400, "VALIDATION_ERROR");
   await error(await call("/projects", "POST", { ...input(), repoPath: "relative" }), 400, "INVALID_REPO_PATH");
+  await error(await call("/projects", "POST", { ...input(), repoPath: rootPath }), 400, "INVALID_REPO_PATH");
+  const existing = await create({ ...input(), repoMode: "existing", repoPath: rootPath });
+  expect((await detail(existing)).repoMode).toBe("existing");
   await error(await call("/projects/not-a-uuid"), 400, "VALIDATION_ERROR");
   await error(await call("/projects?unexpected=1"), 400, "VALIDATION_ERROR");
   const preflight = await fetch(api + "/projects", { method: "OPTIONS", headers: {
