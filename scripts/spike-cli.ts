@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -21,7 +21,7 @@ type Cli = keyof typeof bins;
 const flags: Record<Cli, string[]> = {
   claude: [...stream, "--verbose", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools", "Read,Edit,Write,Bash",
     "--allowedTools", "Read", "Edit", "Write", "Bash(npm test:*)"],
-  codex: ["--ask-for-approval", "never", "exec", "--sandbox", "workspace-write", "--ephemeral", "--json", "-"],
+  codex: ["--ask-for-approval", "never", "exec", "--ignore-user-config", "--sandbox", "workspace-write", "--ephemeral", "--json", "-"],
   // Cursor's OS sandbox is unavailable on Windows. Use project permissions instead.
   cursor: [...stream, "--trust"],
   agy: ["--output-format", "stream-json", "--mode", "accept-edits", "--sandbox", "--input-format", "stream-json",
@@ -47,7 +47,7 @@ function resolveInvocation(cli: Cli): [string, ...string[]] {
 function save(cli: Cli, suffix: string, data: Uint8Array | string) {
   writeFileSync(join(fixtures, cli + "." + suffix), data);
 }
-function captureHelp(cli: Cli, [file, ...prefix]: [string, ...string[]]) {
+function captureHelp(cli: Cli, [file, ...prefix]: [string, ...string[]], env: NodeJS.ProcessEnv) {
   const output = (cli === "codex" ? [[], ["exec"]] : [[]]).map(args => {
     const result = spawnSync(file, [...prefix, ...args, "--help"], { timeout: 60000, env, windowsHide: true });
     return [result.stdout, result.stderr, result.error?.message].filter(Boolean).join("");
@@ -83,7 +83,7 @@ function inspect(stdout: string) {
 }
 
 // Only load the optional adapter dependency when both ordinary pipes are silent.
-async function retryWithPty(file: string, args: string[], cwd: string, input: string) {
+async function retryWithPty(file: string, args: string[], cwd: string, input: string, env: NodeJS.ProcessEnv) {
   const requireAdapter = createRequire(new URL("../packages/adapters/package.json", import.meta.url));
   const pty = requireAdapter("@lydell/node-pty");
   return new Promise<{
@@ -131,9 +131,18 @@ const rows = [];
 for (const cli of clis) {
   let elapsedFrom = Date.now();
   let json = false, session = "", error = "";
+  let agyProfile: string | undefined;
   try {
     const invocation = resolveInvocation(cli);
-    const usage = captureHelp(cli, invocation);
+    let runEnv = env;
+    if (cli === "agy") {
+      agyProfile = mkdtempSync(join(resolve(tmpdir()), "agent-spike-agy-profile-"));
+      const configDir = join(agyProfile, ".gemini", "config");
+      mkdirSync(configDir, { recursive: true });
+      writeFileSync(join(configDir, "mcp_config.json"), JSON.stringify({ mcpServers: {} }));
+      runEnv = { ...env, USERPROFILE: agyProfile, HOME: agyProfile };
+    }
+    const usage = captureHelp(cli, invocation, runEnv);
     elapsedFrom = Date.now();
     for (const flag of flags[cli]) {
       if (flag.startsWith("-") && flag !== "-" && !usage.includes(flag)) throw Error("Missing help flag " + flag);
@@ -155,7 +164,7 @@ for (const cli of clis) {
     const [file, ...prefix] = invocation;
     const args = [...prefix, ...flags[cli]];
     const input = cli === "agy" ? JSON.stringify({ event: "user", message: { content: prompt } }) : prompt;
-    const result = await runCliProcess(file, args, { cwd, env, input: input + "\n", timeoutMs: 240000 });
+    const result = await runCliProcess(file, args, { cwd, env: runEnv, input: input + "\n", timeoutMs: 240000 });
     if (result.cleanupFailed) console.warn(cli + ": could not terminate the entire process tree");
     const { stdout, stderr } = result;
     save(cli, "ndjson", stdout);
@@ -164,7 +173,7 @@ for (const cli of clis) {
     let output = stdout.toString();
     let outcome = result.outcome;
     if (!result.timedOut && !result.error && !stdout.length && !stderr.length) {
-      const retry = await retryWithPty(file, args, cwd, input);
+      const retry = await retryWithPty(file, args, cwd, input, runEnv);
       save(cli, "pty.txt", retry.output);
       output = retry.output;
       status = retry.status;
@@ -187,7 +196,17 @@ for (const cli of clis) {
     }
     else if (info.failed) error = "CLI error event";
     else if (!verify(cwd)) error = "missing files or failed tests";
-  } catch (e) { error = String(e); }
+  } catch (e) {
+    error = String(e);
+  } finally {
+    if (agyProfile) {
+      try {
+        rmSync(agyProfile, { recursive: true, force: true, maxRetries: 3 });
+      } catch (e) {
+        error = [error, "Could not remove temporary agy profile: " + String(e)].filter(Boolean).join("\n");
+      }
+    }
+  }
   rows.push({ cli, headless: !error, json, session: session || "-", seconds: (Date.now() - elapsedFrom) / 1000, error });
 }
 console.table(rows);
