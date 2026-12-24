@@ -5,6 +5,18 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined;
 }
 
+export function terminalOutcome(line: string): "success" | "failure" | undefined {
+  let record;
+  try { record = asRecord(JSON.parse(line)); } catch { return undefined; }
+  if (!record) return undefined;
+  if (record.type === "turn.completed") return "success";
+  if (record.type === "turn.failed") return "failure";
+  if (record.type !== "result" && record.event !== "result") return undefined;
+  return record.is_error === true || asRecord(record.result)?.status === "ERROR" ||
+    (typeof record.subtype === "string" && /^error(?:_|$)/.test(record.subtype))
+    ? "failure" : "success";
+}
+
 export function parseLine(line: string): AgentEvent {
   let data: unknown;
   try {

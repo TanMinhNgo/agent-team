@@ -1,11 +1,29 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { AgentEvent, CliKind } from "@agent-team/shared";
-import { StreamParser, parseLine } from "./stream-parser.js";
+import { StreamParser, parseLine, terminalOutcome } from "./stream-parser.js";
 
 function fixture(name: string) {
   return readFileSync(new URL("../fixtures/" + name, import.meta.url));
 }
+
+it.each(CliKind.options)("detects terminal outcomes in the %s capture", cli => {
+  const outcomes = fixture(cli + ".ndjson").toString().split(/\r?\n/).map(terminalOutcome).filter(Boolean);
+  expect(outcomes).toEqual(cli === "agy" ? [] : ["success"]);
+});
+
+it.each([
+  ['{"event":"result","result":{"status":"SUCCESS"}}', "success"],
+  ['{"event":"result","result":{"status":"ERROR"}}', "failure"],
+  ['{"type":"result","is_error":true}', "failure"],
+  ['{"type":"result","subtype":"error_max_turns"}', "failure"],
+  ['{"type":"turn.failed"}', "failure"],
+  ['{"type":"error"}', undefined],
+  ['{"type":"item.completed","item":{"type":"result"}}', undefined],
+  ["{", undefined],
+] as const)("classifies %s", (line, outcome) => {
+  expect(terminalOutcome(line)).toBe(outcome);
+});
 
 it.each(CliKind.options)("parses %s captures without losing records across chunks", cli => {
   const stdout = fixture(cli + ".ndjson");
