@@ -17,6 +17,7 @@
     "db:migrate": "drizzle-kit migrate"
   },
   "dependencies": {
+    "@agent-team/adapters": "*",
     "@agent-team/core": "*",
     "@agent-team/shared": "*",
     "@nestjs/common": "^11.2.15",

@@ -1,0 +1,50 @@
+import { findCycle } from "@agent-team/core";
+import { Plan, Review, SubmitPlanRequest, type AgentEvent, type RoleConfig } from "@agent-team/shared";
+import { z } from "zod";
+
+export function leadPrompt(project: { idea: string; constraints: string[]; limits: unknown }, roles: RoleConfig["roles"],
+  rules: string, files: string) {
+  return [
+    "Create a dependency-ordered implementation plan. Read only. Use actual role names and distinct work/review CLIs.",
+    "Respond with one JSON object matching the schema. Write titles, goals, acceptance criteria and lead notes in Vietnamese.",
+    "Project:", JSON.stringify(project, null, 2), "Roles:", JSON.stringify(roles, null, 2),
+    "Tracked files (partial):", files, "Instructions:", rules, "JSON schema:", JSON.stringify(z.toJSONSchema(SubmitPlanRequest)),
+  ].join("\n");
+}
+
+export function reviewPrompt(task: { specId: string; goal: string; acceptanceCriteria: string[] }, diff: string, rules: string) {
+  return [
+    "Review the candidate against the criteria. Read only. If you lack evidence or find issues, request changes.",
+    "Return one JSON object. Set taskId to the supplied specId. Write summary and findings in Vietnamese.",
+    JSON.stringify(task), "Instructions:", rules, "JSON schema:", JSON.stringify(z.toJSONSchema(Review, { unrepresentable: "any" })),
+    "Candidate diff (may be truncated):", diff,
+  ].join("\n");
+}
+
+export function responseText(event: AgentEvent) {
+  if (event.type !== "result" || !event.payload || Array.isArray(event.payload) || typeof event.payload !== "object") return;
+  const text = event.payload.structured_output ?? event.payload.response ?? event.payload.result;
+  if (typeof text === "string") return text;
+  if (text && typeof text === "object") return JSON.stringify(text);
+}
+
+function json(output: string): unknown {
+  const text = output.trim();
+  const blocks = [...text.matchAll(/```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n?```/gi)];
+  return JSON.parse(blocks.length === 1 ? blocks[0]![1]! : text);
+}
+
+export function parsePlan(output: string, roles: RoleConfig["roles"]) {
+  const plan = SubmitPlanRequest.parse(json(output));
+  Plan.parse(plan);
+  if (plan.tasks.some(task => !Object.hasOwn(roles, task.role))) throw Error("The plan uses an unknown role");
+  const cycle = findCycle(plan.tasks, plan.tasks.flatMap(task => task.dependsOn.map(dep => ({ taskId: task.id, dependsOnId: dep }))));
+  if (cycle) throw Error("Dependency cycle: " + cycle.join(" → "));
+  return plan;
+}
+
+export function parseReview(output: string, specId: string) {
+  const review = Review.parse(json(output));
+  if (review.taskId !== specId) throw Error("Review task ID does not match");
+  return review;
+}

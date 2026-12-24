@@ -1,0 +1,69 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { git, Workspace } from "./workspace.js";
+
+let dir: string;
+afterEach(async () => { if (dir) await rm(dir, { recursive: true, force: true }); });
+
+async function repository() {
+  dir = await mkdtemp(join(tmpdir(), "agent-team-workspace-"));
+  const repo = { repoPath: join(dir, "repo"), baseBranch: "main", repoMode: "new" as const };
+  const workspace = new Workspace(join(dir, "worktrees"));
+  await workspace.init(repo);
+  await writeFile(join(repo.repoPath, "AGENTS.md"), "Project instructions\n");
+  await writeFile(join(repo.repoPath, "example.txt"), "Original\n");
+  await git(repo.repoPath, "add", ".");
+  await git(repo.repoPath, "commit", "-m", "test: add fixtures");
+  const task = { id: randomUUID() };
+  const { path } = await workspace.open(repo, task);
+  return { repo, workspace, task, path };
+}
+
+it("preserves repo rules and commits only task changes", async () => {
+  const { repo, workspace, task, path } = await repository();
+  const start = await workspace.head(task);
+  await workspace.briefing(task, "The task brief");
+  await workspace.rules(task, { global: "Global", role: "Role", project: "Project" });
+  expect(await readFile(join(path, "AGENTS.md"), "utf8")).toMatch(/Project instructions\r?\n\n\nGlobal\n\nRole\n\nProject/);
+  await writeFile(join(path, "example.txt"), "Updated\n");
+  await workspace.clearRules(task);
+  const head = await workspace.commit(task, start);
+  expect(await workspace.merge(repo, task, head, async () => true)).toBe(head);
+  expect((await git(repo.repoPath, "ls-tree", "--name-only", "HEAD")).trim().split(/\r?\n/))
+    .toEqual(["AGENTS.md", "example.txt"]);
+  expect(await readFile(join(repo.repoPath, "AGENTS.md"), "utf8")).toMatch(/^Project instructions\r?\n$/);
+  await workspace.remove(repo, task);
+  expect(await git(repo.repoPath, "worktree", "list")).not.toContain(task.id);
+});
+
+it("refuses a dirty base and a conflicting merge while preserving both branches", async () => {
+  const { repo, workspace, task, path } = await repository();
+  const start = await workspace.head(task);
+  await writeFile(join(path, "example.txt"), "Task edit\n");
+  const head = await workspace.commit(task, start);
+  await writeFile(join(repo.repoPath, "example.txt"), "User edit\n");
+  await expect(workspace.merge(repo, task, head, async () => true)).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await readFile(join(repo.repoPath, "example.txt"), "utf8")).toBe("User edit\n");
+  await git(repo.repoPath, "commit", "-am", "test: edit same line");
+  const base = await git(repo.repoPath, "rev-parse", "HEAD");
+  await expect(workspace.merge(repo, task, head, async () => true)).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await git(repo.repoPath, "rev-parse", "HEAD")).toBe(base);
+  expect(await workspace.head(task)).toBe(head);
+  expect(await git(path, "status", "--porcelain")).toBe("");
+});
+
+it("re-verifies the task against a newer base before updating it", async () => {
+  const { repo, workspace, task, path } = await repository();
+  const start = await workspace.head(task);
+  await writeFile(join(path, "example.txt"), "Task edit\n");
+  const head = await workspace.commit(task, start);
+  await git(repo.repoPath, "commit", "--allow-empty", "-m", "test: advance base");
+  const verify = vi.fn(async () => true);
+  const merged = await workspace.merge(repo, task, head, verify);
+  expect(verify).toHaveBeenCalledOnce();
+  expect(merged).not.toBe(head);
+  expect((await git(repo.repoPath, "rev-parse", "HEAD")).trim()).toBe(merged);
+});

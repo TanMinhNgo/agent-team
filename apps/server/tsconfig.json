@@ -16,6 +16,9 @@
   ],
   "references": [
     {
+      "path": "../../packages/adapters"
+    },
+    {
       "path": "../../packages/shared"
     },
     {
