@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CliKind, TaskEvidence, TaskStatus } from "@agent-team/shared";
 import { z } from "zod";
-import { activity, events, projects, runs, taskDeps, tasks } from "../apps/server/src/db/schema.js";
-import { database, loadEnv, rootPath, RuntimeEnv } from "../apps/server/src/runtime.js";
+import { activity, events, projects, runs, taskDeps, tasks } from "./db/schema.js";
+import { database, loadEnv, rootPath, RuntimeEnv } from "./runtime.js";
 
 const Fixture = z.array(z.object({
   id: z.enum(["bookshop", "notes"]), name: z.string(), idea: z.string(), base: z.string(),
@@ -40,7 +40,7 @@ if ((process.env.NODE_ENV && process.env.NODE_ENV !== "development") ||
     !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || url.pathname !== "/agent_team" || url.search) {
   throw Error("Demo seed requires the local development database agent_team");
 }
-const fixtures = Fixture.parse(JSON.parse(await readFile(new URL("./demo-projects.json", import.meta.url), "utf8")));
+const fixtures = Fixture.parse(JSON.parse(await readFile(join(rootPath, "scripts", "demo-projects.json"), "utf8")));
 const { pool, db } = database(url.href);
 try {
   const check = await pool.query("select current_database() as name");
