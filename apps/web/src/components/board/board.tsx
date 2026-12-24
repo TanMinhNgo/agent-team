@@ -135,9 +135,9 @@ function Board({ project, queues }: { project: Project; queues: StatusView["queu
             <h2 className="title mb-2 text-[19px] font-semibold">Hoạt động gần đây</h2>
             <ol className="border-l-2 border-black/10">
               {project.feed.slice(0, 12).map((f) => (
-                <li key={f.id} className="relative grid grid-cols-[84px_36px_1fr] gap-2 py-1.5 pl-3.5 text-[14px] leading-snug">
+                <li key={f.id} className="relative grid grid-cols-[84px_72px_1fr] gap-2 py-1.5 pl-3.5 text-[14px] leading-snug">
                   <span aria-hidden className="absolute -left-[6px] top-[11px] size-2.5 rounded-full" style={{ background: TONE[f.tone].lamp }} />
-                  <span className="font-mono text-[12.5px] text-ink-2">{clock(f.ts)}</span><span className="font-semibold">{project.tasks.find((t) => t.uid === f.taskId)?.id ?? "–"}</span><span>{f.text}</span>
+                  <span className="font-mono text-[12.5px] text-ink-2">{clock(f.ts)}</span><span className="truncate font-semibold">{project.tasks.find((t) => t.uid === f.taskId)?.id ?? "–"}</span><span>{f.text}</span>
                 </li>
               ))}
             </ol>

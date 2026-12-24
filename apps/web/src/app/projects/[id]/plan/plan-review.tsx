@@ -79,7 +79,7 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
   let waves: { col: number; ids: string[] }[] = [];
   try {
     const { placed } = layoutDag(tasks);
-    waves = [...new Set(placed.map((p) => p.col))].map((col) => ({ col, ids: placed.filter((p) => p.col === col).map((p) => p.id) }));
+    waves = [...new Set(placed.map((p) => p.col))].sort((a, b) => a - b).map((col) => ({ col, ids: placed.filter((p) => p.col === col).map((p) => p.id) }));
   } catch { /* cycle: reported by the checks above */ }
   const load = (ids: string[]) => {
     const by = new Map<CliKind, number>();

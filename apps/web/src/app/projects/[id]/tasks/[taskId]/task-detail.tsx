@@ -3,7 +3,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useState } from "react";
-import { Criteria, EventLog, Review, TaskActions } from "@/components/board/task-panel";
+import { Criteria, EventLog, Review, stuckNote, TaskActions } from "@/components/board/task-panel";
 import { StatusLabel } from "@/components/lamp";
 import { Segmented } from "@/components/segmented";
 import { Trail } from "@/components/trail";
@@ -37,6 +37,7 @@ function TaskDetail({ project, task }: { project: Project; task: Task }) {
   const file = f?.path ?? "";
   const add = task.files.reduce((s, x) => s + x.add, 0);
   const del = task.files.reduce((s, x) => s + x.del, 0);
+  const note = stuckNote(task, project);
   const work = task.runs.findLast((r) => r.kind === "work");
 
   return (
@@ -46,12 +47,16 @@ function TaskDetail({ project, task }: { project: Project; task: Task }) {
           <p className="text-[15px] text-ink-2"><Link className="text-st-blue hover:underline" href={`/projects/${project.id}`}>{project.name}</Link> / {task.id}</p>
           <StatusLabel status={task.status} className="mt-3" />
           <h1 className="display mt-1 font-heading text-[34px] font-bold">{task.title}</h1>
-          <p className="mt-1.5 leading-relaxed text-ink-2">{task.goal} Vai {task.role}, {task.cli} làm, {task.reviewer} review.</p>
+          <p className="mt-1.5 text-ink-2">Vai {task.role}, {task.cli} làm, {task.reviewer} review.</p>
+          <details className="mt-2">
+            <summary className="w-fit cursor-pointer py-1 text-[15px] text-st-blue">Mô tả giao cho agent</summary>
+            <p className="mt-1 whitespace-pre-wrap leading-relaxed text-ink-2">{task.goal}</p>
+          </details>
         </div>
         <div className="w-full sm:w-auto sm:max-w-[420px]"><TaskActions key={task.status} task={task} project={project} /></div>
       </header>
 
-      {task.note && <p className="max-w-[80ch] rounded-xl bg-st-amber/10 px-4 py-3 text-[15px] leading-snug ring-1 ring-st-amber/40">{task.note}</p>}
+      {note && <p className="max-w-[80ch] rounded-xl bg-st-amber/10 px-4 py-3 text-[15px] leading-snug ring-1 ring-st-amber/40">{note}</p>}
 
       <div className="elevated overflow-x-auto rounded-2xl bg-card px-5 py-4"><div className="min-w-[560px]"><Trail status={task.status} times={times(task)} size="lg" /></div></div>
 

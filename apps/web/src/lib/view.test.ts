@@ -17,6 +17,9 @@ describe("view helpers", () => {
   it.each([
     [{ type: "tool", name: "command_execution", payload: { command: "npm test" } }, "bash", "npm test"],
     [{ type: "tool", name: "Edit", payload: {} }, "edit", "Edit"],
+    [{ type: "tool", name: "Read", payload: { type: "tool_use", input: { file_path: "src/index.js" } } }, "read", "src/index.js"],
+    [{ type: "tool", name: "shellToolCall", payload: { shellToolCall: { args: { command: "npm test" } } } }, "bash", "npm test"],
+    [{ type: "tool", name: "file_change", payload: { changes: [{ path: "cli.js" }] } }, "edit", "cli.js"],
     [{ type: "rejected", reason: "denied" }, "error", "denied"],
     [{ kind: "read", text: "brief.md" }, "read", "brief.md"],
     [{ something: "new" }, "system", "something"],

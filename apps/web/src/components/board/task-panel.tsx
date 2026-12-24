@@ -68,7 +68,9 @@ export function TaskActions({ task, project }: { task: Task; project: Project })
 
 const ACTIONABLE = new Set<Task["status"]>(["awaiting_approval", "running", "reviewing", "failed", "paused"]);
 
-function blockedNote(task: Task, project: Project) {
+/** A note is worth a callout only while it explains why the task is not moving. */
+export function stuckNote(task: Task, project: Project) {
+  if (["awaiting_approval", "done", "ready", "running", "verifying", "reviewing"].includes(task.status)) return null;
   if (task.note || task.status !== "blocked") return task.note;
   const wait = task.dependsOn.filter((d) => project.tasks.find((x) => x.id === d)?.status !== "done");
   return `Bắt đầu khi ${wait.join(", ")} được merge.`;
@@ -76,7 +78,7 @@ function blockedNote(task: Task, project: Project) {
 
 export function TaskPanel({ task, project }: { task: Task; project: Project }) {
   const [tab, setTab] = useState<Tab>("overview");
-  const note = blockedNote(task, project);
+  const note = stuckNote(task, project);
   const met = task.criteria.filter((c) => c.met === true).length;
 
   return (
@@ -182,6 +184,8 @@ export function TaskPanel({ task, project }: { task: Task; project: Project }) {
 }
 
 export function Criteria({ task }: { task: Task }) {
+  // One sentence repeated under every criterion proves nothing about any of them.
+  const shared = task.criteria.length > 1 && new Set(task.criteria.map((c) => c.proof)).size === 1;
   return (
     <ul className="mt-2 flex flex-col gap-2">
       {task.criteria.map((c) => (
@@ -190,7 +194,7 @@ export function Criteria({ task }: { task: Task }) {
             className={cn("w-4 shrink-0 font-semibold", c.met === null ? "text-ink-3" : c.met ? "text-st-green-ink" : "text-st-red-ink")}>
             {c.met === null ? "○" : c.met ? "✓" : "✗"}
           </span>
-          <span>{c.text}{c.proof && <span className="block font-mono text-[12px] text-ink-2">{c.proof}</span>}</span>
+          <span>{c.text}{c.proof && !shared && <span className="block font-mono text-[12px] text-ink-2">{c.proof}</span>}</span>
         </li>
       ))}
     </ul>
@@ -212,13 +216,13 @@ export function DiffBar({ add, del }: { add: number; del: number }) {
 export function EventLog({ events }: { events: LogLine[] }) {
   if (!events.length) return <p className="text-ink-2">Chưa có sự kiện.</p>;
   return (
-    <ol className="flex flex-col gap-1 rounded-xl bg-code p-3 font-mono text-[12.5px] leading-relaxed text-[#f2f2f7]">
+    <div className="@container"><ol className="flex flex-col gap-1.5 rounded-xl bg-code p-3 font-mono text-[12.5px] leading-relaxed text-[#f2f2f7]">
       {events.map((e, i) => (
-        <li key={i} className="grid grid-cols-[88px_64px_minmax(0,1fr)] gap-2">
-          <span className="text-[#98989d]">{e.t}</span><span className={EVENT_INK[e.kind]}>{e.kind}</span><span className="break-words">{e.text}</span>
+        <li key={i} className="grid grid-cols-[88px_minmax(0,1fr)] gap-x-2 @lg:grid-cols-[88px_64px_minmax(0,1fr)]">
+          <span className="text-[#98989d]">{e.t}</span><span className={EVENT_INK[e.kind]}>{e.kind}</span><span className="col-span-2 whitespace-pre-wrap break-words @lg:col-span-1">{e.text}</span>
         </li>
       ))}
-    </ol>
+    </ol></div>
   );
 }
 
@@ -233,7 +237,7 @@ export function Review({ task }: { task: Task }) {
       <ul className="flex flex-col gap-2">
         {r.comments.map((c, i) => (
           <li key={i} className={cn("rounded-xl bg-fill px-3 py-2.5 text-[14.5px] leading-snug", c.blocking && "ring-1 ring-st-red")}>
-            <span className="block font-mono text-[12px] text-ink-2">{c.where}</span>{c.text}
+            {c.where && <span className="block font-mono text-[12px] text-ink-2">{c.where}</span>}{c.text}
           </li>
         ))}
       </ul>

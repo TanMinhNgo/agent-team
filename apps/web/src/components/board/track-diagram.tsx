@@ -78,10 +78,10 @@ export function TrackDiagram({ tasks, selectedId, onSelect }: { tasks: Task[]; s
                   )}
                   <span className="flex items-start gap-2">
                     <Lamp status={t.status} className="mt-0.5" />
-                    <span className="text-[14.5px] font-medium leading-tight"><span className="text-ink-2">{t.id}</span> {t.title}</span>
+                    <span title={t.title} className="line-clamp-2 min-w-0 text-[14.5px] font-medium leading-tight"><span className="text-ink-2">{t.id}</span> {t.title}</span>
                   </span>
                   <span className="flex justify-between text-[12.5px] text-ink-2">
-                    <span>{t.role}</span><span>{met}/{t.criteria.length} tiêu chí</span>
+                    <span className="truncate">{t.role}</span><span className="shrink-0">{met}/{t.criteria.length} tiêu chí</span>
                   </span>
                   <span className="flex justify-between text-[13px]">
                     <span className="font-semibold">{STATUS[t.status].label}</span>

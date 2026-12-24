@@ -28,6 +28,16 @@ export function took(run: Pick<RunView, "startedAt" | "finishedAt">) {
 const TOOL_KIND: [RegExp, LogKind][] = [[/read|grep|glob|list|view/i, "read"], [/edit|write|patch|file_change/i, "edit"], [/bash|shell|command|terminal/i, "bash"]];
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : JSON.stringify(v));
 
+const TOOL_TARGET = ["command", "CommandLine", "file_path", "filePath", "path", "pattern", "query"];
+/** Each CLI nests its tool input differently; the first familiar field is what a person wants to read. */
+function toolTarget(value: unknown, depth = 0): string | undefined {
+  if (!value || typeof value !== "object" || depth > 5) return undefined;
+  const record = value as Record<string, unknown>;
+  for (const key of TOOL_TARGET) if (typeof record[key] === "string" && record[key]) return record[key];
+  for (const child of Object.values(record)) { const found = toolTarget(child, depth + 1); if (found) return found; }
+  return undefined;
+}
+
 /** Stored payloads are normalized agent events; anything unknown is still shown rather than dropped. */
 export function logLine(ts: string, payload: unknown): LogLine {
   const t = clock(ts);
@@ -37,7 +47,7 @@ export function logLine(ts: string, payload: unknown): LogLine {
     case "message": return { t, kind: "message", text: str(p.text) };
     case "tool": {
       const name = str(p.name);
-      return { t, kind: TOOL_KIND.find(([re]) => re.test(name))?.[1] ?? "tool", text: `${name} ${str(p.payload)}`.slice(0, 400) };
+      return { t, kind: TOOL_KIND.find(([re]) => re.test(name))?.[1] ?? "tool", text: (toolTarget(p.payload) ?? name).slice(0, 400) };
     }
     case "result": return { t, kind: "result", text: str(p.payload).slice(0, 400) };
     case "rejected": return { t, kind: "error", text: `Bị từ chối quyền: ${str(p.reason)}`.slice(0, 400) };
