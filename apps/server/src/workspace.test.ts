@@ -26,6 +26,7 @@ it("preserves repo rules and commits only task changes", async () => {
   const { repo, workspace, task, path } = await repository();
   const start = await workspace.head(task);
   await workspace.briefing(task, "The task brief");
+  await writeFile(join(path, ".agent-tasks", task.id, "qa-note.md"), "Untracked QA notes");
   await workspace.rules(task, { global: "Global", role: "Role", project: "Project" });
   expect(await readFile(join(path, "AGENTS.md"), "utf8")).toMatch(/Project instructions\r?\n\n\nGlobal\n\nRole\n\nProject/);
   await writeFile(join(path, "example.txt"), "Updated\n");
@@ -43,6 +44,17 @@ it("preserves repo rules and commits only task changes", async () => {
   await rm(join(path, ".cursor", "cli.json"));
   await workspace.remove(repo, task);
   expect(await git(repo.repoPath, "worktree", "list")).not.toContain(task.id);
+}, 20_000);
+
+it.each(["untracked.txt", "example.txt"])("keeps the worktree and its hand-off when %s blocks removal", async file => {
+  const { repo, workspace, task, path } = await repository();
+  await workspace.briefing(task, "The task brief");
+  await writeFile(join(path, file), "Keep this work");
+
+  await expect(workspace.remove(repo, task)).rejects.toThrow(/contains modified or untracked files/);
+  expect(await readFile(join(path, file), "utf8")).toBe("Keep this work");
+  expect(await readFile(join(path, ".agent-tasks", task.id, "brief.md"), "utf8")).toBe("The task brief");
+  expect(await git(repo.repoPath, "worktree", "list")).toContain(task.id);
 }, 20_000);
 
 it("refuses a dirty base and a conflicting merge while preserving both branches", async () => {

@@ -231,15 +231,8 @@ export class Workspace {
 
   async remove(repo: Repo, task: Task) {
     const cwd = this.path(task);
-    const root = join(cwd, ".agent-tasks");
-    const dir = join(root, task.id);
-    if ((await entry(root))?.isDirectory() && (await entry(dir))?.isDirectory()) {
-      for (const name of ["brief.md", "review.md", "result.json"]) {
-        await rm(join(dir, name), { force: true });
-      }
-    }
     const excludes = cwd + ".remove-ignore";
-    await writeFile(excludes, "node_modules/\n", { flag: "wx" });
+    await writeFile(excludes, "/.agent-tasks/\nnode_modules/\n", { flag: "wx" });
     try {
       await git(repo.repoPath, "-c", "core.excludesFile=" + excludes, "worktree", "remove", cwd);
     } finally {
