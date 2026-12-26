@@ -75,3 +75,21 @@ Run `npm run infra:up`, `npm run db:migrate` and `npm run dev:server` from the r
 - Claude uses a tool allowlist. Codex uses its OS sandbox with networking disabled and receives shell command restrictions in its prompt. Cursor uses a generated worktree policy and enters ask mode for read-only runs. Antigravity uses sandboxed accept-edits or read-only plan mode.
 - Antigravity uses one persistent profile per server. Set `AGY_PROFILE_DIR` to override the `agy-profile` directory under the worktree root. Keep separate profiles for concurrent server instances. Each server runs one Antigravity job at a time.
 - Set `AGENT_WORK_TIMEOUT_MS` or `AGENT_READ_TIMEOUT_MS` to override the default 30-minute work and 10-minute Lead/review timeouts. The verifier has its own timeout.
+
+## Phase C: end-to-end result (2026-12-26)
+
+Two small projects went through the whole loop with the real CLIs, on a separate database (`agent_team_e2e`) and a scratch repository.
+
+| Project | Lead | Work / review | Result |
+|---|---|---|---|
+| VND library, new repo, 3 tasks | Claude | Codex, Claude and Cursor worked, each reviewed by another CLI | 3/3 merged, including one change request |
+| README for that library, existing repo, 1 task | Codex | Antigravity / Cursor | 1/1 merged, 8/8 criteria met |
+
+All four CLIs have now done real work, and Claude, Codex and Cursor have done real reviews. The runs also covered:
+- a server stop in the middle of a Lead run. The run is closed as interrupted and waits for a person to ask again;
+- a new plan requested with a note, which the Lead turned into an extra criterion;
+- approval refused while the base checkout had uncommitted changes.
+
+Bugs found and fixed: runs marked failed after a recovered network error, reviewers not seeing change requests, verifier errors missing from the next attempt, merged worktrees kept because of extra hand-off notes, and a board that said the Lead was planning after it had stopped.
+
+Not covered by a real run: quota exhaustion with automatic resume, two CLIs working at the same time, merge conflicts, and Antigravity as a reviewer. Quota resume and merge conflicts are covered by integration tests with fake CLIs.
