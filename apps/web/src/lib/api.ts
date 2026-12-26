@@ -38,7 +38,7 @@ export const api = {
   createProject: async (body: CreateProjectRequest) => ProjectSummary.parse(await send("POST", "/projects", body)),
   editTask: (id: string, taskId: string, body: EditPlanTaskRequest) => send("PATCH", `/projects/${id}/plan/tasks/${taskId}`, body),
   approvePlan: (id: string) => send("POST", `/projects/${id}/plan/approve`),
-  askLead: (id: string) => send("POST", `/projects/${id}/plan/ask-lead`),
+  askLead: (id: string, note?: string) => send("POST", `/projects/${id}/plan/ask-lead`, note ? { note } : {}),
   task: (id: string, taskId: string, action: "approve" | "request-changes" | "retry" | "resume" | "stop", body?: { note: string } | { runId: string }) =>
     send("POST", `/projects/${id}/tasks/${taskId}/${action}`, body),
   saveRoles: (body: SettingsRoles) => send("PUT", "/settings/roles", body),

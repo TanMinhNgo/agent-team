@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clock, logLine, took } from "./view";
+import { clock, leadStopped, logLine, took } from "./view";
 
 const ts = new Date(2026, 0, 2, 9, 5).toISOString();
 
@@ -7,6 +7,15 @@ describe("view helpers", () => {
   it("shows the date only for other days", () => {
     expect(clock(ts, new Date(2026, 0, 2, 20))).toBe("09:05");
     expect(clock(ts, new Date(2026, 0, 3))).toBe("02/01 09:05");
+  });
+
+  it("reports a stopped Lead only until the next attempt", () => {
+    const item = (tone: "amber" | "red" | "blue") => ({ id: tone, ts, taskId: null, text: tone, tone });
+    expect(leadStopped({ phase: "planning", feed: [item("red"), item("blue")] })).toBe("red");
+    expect(leadStopped({ phase: "planning", feed: [item("amber")] })).toBe("amber");
+    expect(leadStopped({ phase: "planning", feed: [item("blue"), item("red")] })).toBeNull();
+    expect(leadStopped({ phase: "running", feed: [item("red")] })).toBeNull();
+    expect(leadStopped({ phase: "planning", feed: [] })).toBeNull();
   });
 
   it("formats run duration and leaves active runs blank", () => {

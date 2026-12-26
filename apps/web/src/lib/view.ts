@@ -70,3 +70,9 @@ export function toProject(detail: ProjectDetail): Project {
   });
   return { ...detail, tasks: detail.tasks.map(task) };
 }
+
+/** Why the Lead is no longer planning. The feed is newest first, and the server logs every ended run as amber or red. */
+export function leadStopped({ phase, feed }: Pick<Project, "phase" | "feed">) {
+  const last = feed[0];
+  return phase === "planning" && last && (last.tone === "amber" || last.tone === "red") ? last.text : null;
+}

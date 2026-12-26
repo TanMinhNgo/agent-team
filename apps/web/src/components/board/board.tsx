@@ -6,9 +6,10 @@ import { useState } from "react";
 import { Lamp } from "@/components/lamp";
 import { Button } from "@/components/ui/button";
 import type { StatusView, TaskStatus } from "@agent-team/shared";
-import { ActionError, LoadState } from "@/components/load-state";
-import { api, useAction, useProject, useStatus } from "@/lib/api";
-import { clock, toProject, type Project } from "@/lib/view";
+import { AskLead } from "@/components/ask-lead";
+import { LoadState } from "@/components/load-state";
+import { useProject, useStatus } from "@/lib/api";
+import { clock, leadStopped, toProject, type Project } from "@/lib/view";
 import { spring } from "@/lib/motion";
 import { STATUS, SUMMARY_ORDER, TONE } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -31,13 +32,12 @@ export function BoardPage({ id }: { id: string }) {
 }
 
 function LeadPlanning({ project }: { project: Project }) {
-  const { busy, error, run } = useAction();
+  const stopped = leadStopped(project);
   return (
-    <div className="flex max-w-[70ch] flex-col items-start gap-3 rounded-2xl bg-card p-5 ring-2 ring-st-blue" aria-live="polite">
-      <p className="flex items-center gap-2.5 font-semibold"><Lamp status="running" /> {project.leadCli} đang lập plan</p>
-      <p className="leading-relaxed text-ink-2">Lead đọc ý tưởng và repo rồi đề xuất danh sách task. Trang này tự cập nhật khi có plan.</p>
-      <Button variant="outline" className="h-11 rounded-xl px-4 text-[15px]" disabled={busy} onClick={() => run(() => api.askLead(project.id))}>Gọi lại Lead</Button>
-      <ActionError message={error} />
+    <div className={cn("flex max-w-[70ch] flex-col items-start gap-3 rounded-2xl bg-card p-5 ring-2", stopped ? "ring-st-amber" : "ring-st-blue")} aria-live="polite">
+      <p className="flex items-center gap-2.5 font-semibold"><Lamp status={stopped ? "paused" : "running"} /> {project.leadCli} {stopped ? "đã dừng, chưa có plan" : "đang lập plan"}</p>
+      <p className="leading-relaxed text-ink-2">{stopped ?? "Lead đọc ý tưởng và repo rồi đề xuất danh sách task. Trang này tự cập nhật khi có plan."}</p>
+      {stopped && <AskLead projectId={project.id} />}
     </div>
   );
 }

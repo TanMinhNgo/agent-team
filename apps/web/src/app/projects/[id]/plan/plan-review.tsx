@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CliKind, type EditPlanTaskRequest, type StatusView } from "@agent-team/shared";
 import { useState } from "react";
+import { AskLead } from "@/components/ask-lead";
 import { ActionError, LoadState } from "@/components/load-state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,7 +43,7 @@ export function PlanPage({ id }: { id: string }) {
   if (!data) return <LoadState error={error} />;
   const project = toProject(data);
   if (project.phase === "planning" || !project.tasks.length) {
-    return <p className="p-6 leading-relaxed text-ink-2 lg:p-8">Chưa có plan để duyệt, Lead vẫn đang làm. <Link className="text-st-blue hover:underline" href={`/projects/${id}`}>Về bảng điều phối</Link></p>;
+    return <p className="p-6 leading-relaxed text-ink-2 lg:p-8">Chưa có plan để duyệt. <Link className="text-st-blue hover:underline" href={`/projects/${id}`}>Về bảng điều phối</Link></p>;
   }
   const roles = Object.keys(settings?.roles ?? {}).filter((r) => r !== "lead");
   return <PlanReview project={project} queues={status?.queues ?? []} roles={roles} />;
@@ -51,6 +52,7 @@ export function PlanPage({ id }: { id: string }) {
 function PlanReview({ project, queues, roles }: { project: Project; queues: StatusView["queues"]; roles: string[] }) {
   const router = useRouter();
   const { busy, error, run } = useAction();
+  const [asking, setAsking] = useState(false);
   // Unsaved edits lie on top of the server's plan, so a live refresh never wipes what is being typed.
   const [drafts, setDrafts] = useState<Record<string, Partial<Draft>>>({});
   const tasks: Row[] = project.tasks.map((t) => ({ ...t, criteria: t.criteria.map((c) => c.text), ...drafts[t.uid] }));
@@ -71,9 +73,6 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
   };
   const approve = async () => {
     if (await run(async () => { await save(); await api.approvePlan(project.id); })) router.push(`/projects/${project.id}`);
-  };
-  const askAgain = async () => {
-    if (await run(() => api.askLead(project.id))) router.push(`/projects/${project.id}`);
   };
 
   let waves: { col: number; ids: string[] }[] = [];
@@ -104,7 +103,7 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
             <p className="rounded-xl bg-st-green/10 px-4 py-3 text-[15px] font-medium text-st-green-ink">Plan đã được duyệt</p>
           ) : (
             <>
-              <Button variant="outline" className="h-11 rounded-xl px-4 text-[15px]" disabled={busy} onClick={askAgain}>Yêu cầu Lead lập lại</Button>
+              <Button variant="outline" className="h-11 rounded-xl px-4 text-[15px]" disabled={busy || asking} onClick={() => setAsking(true)}>Yêu cầu Lead lập lại</Button>
               {dirty > 0 && <Button variant="outline" className="h-11 rounded-xl px-4 text-[15px]" disabled={busy || blocked} onClick={() => run(save)}>Lưu {dirty} task đã sửa</Button>}
               <Button className="h-11 rounded-xl px-5 text-[15px]" disabled={busy || blocked} onClick={approve}>{busy ? "Đang gửi…" : `Duyệt plan, giao ${tasks.length} task`}</Button>
             </>
@@ -112,6 +111,11 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
         </div>
       </header>
       <ActionError message={error} />
+      {asking && (
+        <div className="max-w-[70ch] rounded-2xl bg-card p-5 ring-1 ring-black/5">
+          <AskLead projectId={project.id} onSent={() => router.push(`/projects/${project.id}`)} onCancel={() => setAsking(false)} />
+        </div>
+      )}
 
       <section aria-label="Kiểm tra plan" aria-live="polite" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2.5">
         {checks.map((c) => (

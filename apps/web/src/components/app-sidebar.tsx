@@ -63,7 +63,7 @@ export function AppSidebar() {
             >
               {p.name}
               <span className="hidden text-[13px] font-normal text-ink-2 lg:block">
-                {p.phase === "planning" ? "Lead đang lập plan" : p.phase === "plan_review" ? "Chờ bạn duyệt plan" : `${p.counts.done}/${total} task đã merge`}
+                {p.phase === "planning" ? "Chưa có plan" : p.phase === "plan_review" ? "Chờ bạn duyệt plan" : `${p.counts.done}/${total} task đã merge`}
               </span>
             </Link>
           );
