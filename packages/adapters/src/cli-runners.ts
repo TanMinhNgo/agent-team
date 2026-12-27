@@ -42,6 +42,15 @@ function invocation(cli: CliKind, env: NodeJS.ProcessEnv): [string, ...string[]]
   return [file];
 }
 
+export function cliInstalled(cli: CliKind) {
+  try {
+    invocation(cli, childEnvironment());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function cliArgs(cli: CliKind, request: RunRequest) {
   const { sessionId } = request;
   if (sessionId && (!/^[\w.-]{1,200}$/.test(sessionId) || sessionId.startsWith("-"))) throw Error("Invalid CLI session ID");

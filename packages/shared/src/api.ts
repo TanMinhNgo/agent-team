@@ -132,3 +132,7 @@ export type ProjectStreamMessage = z.infer<typeof ProjectStreamMessage>;
 
 export const StopRunRequest = z.strictObject({ runId: uid });
 export type StopRunRequest = z.infer<typeof StopRunRequest>;
+
+export const ReassignTaskRequest = z.strictObject({ cli: CliKind, reviewer: CliKind })
+  .refine(task => task.cli !== task.reviewer, { path: ["reviewer"], message: "A CLI cannot review its own work" });
+export type ReassignTaskRequest = z.infer<typeof ReassignTaskRequest>;
