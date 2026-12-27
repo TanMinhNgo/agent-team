@@ -24,6 +24,7 @@ Explain things to the user in Vietnamese. Code, identifiers, comments and commit
 - Hand-off through files: `.agent-tasks/<taskId>/brief.md | result.json | review.md`.
 - 3-layer rules (global → role → project) are merged into `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` inside each worktree.
 - One git worktree + branch per task, short path such as `C:\agw\<taskId>`.
+  Before each work run the host merges the base branch into it (conflict markers are left for the worker; `CONTACT.md` and `.gitignore` keep both sides) and installs npm dependencies. All worktrees of a project share one `COMPOSE_PROJECT_NAME`.
 - **Never** use `--dangerously-skip-permissions` or `--yolo`. Permissions come from `config/roles.yaml` per role.
 - Codex uses its OS sandbox for write restrictions and runs with network access disabled. Its shell remains available for file inspection. Bash commands listed in its prompt are instructions because the sandbox cannot enforce a per-command allowlist.
 - Cursor uses a temporary worktree-local `.cursor/cli.json`. Agent Team preserves the original and excludes the generated policy from commits.
@@ -59,10 +60,17 @@ config/roles.yaml role → cli, reviewer cli, allowed tools
 ## Domain
 Task states: `draft → ready → running → verifying → reviewing → awaiting_approval → done`;
 side branches `changes_requested → running`, `blocked` (waiting for deps), `paused` (CLI out of quota), `failed`.
+When a CLI runs out of quota, the scheduler hands its paused, queued and starting tasks to another installed CLI (`nextCli` in `packages/core`),
+keeping the worktree and attempt. A CLI that worked on a task never reviews it. With no candidate the task stays `paused` until the quota wait ends.
 Each task has `max_attempts`; exceeding it → `failed` (needs a human).
 
 Flow: idea → Lead writes plan.json → validate → ⏸ human approves plan → run tasks with no open deps → Dev → Verifier
 (real test/lint/build, no LLM) → QA → ⏸ human approves → merge → unlock dependents.
+
+A project can be connected to a GitHub repository (`projects.github`, "owner/name"). The host, never an agent, then pushes and opens pull requests
+through the installed `gh` login (`apps/server/src/github.ts`): verified → push `agent/<specId>-<id>` and open or update one PR; each review → a PR comment;
+human approval → merge the PR on GitHub, then fast-forward the local base. `syncGithub()` retries from the DB and finishes tasks whose PR was merged on GitHub.
+The local base must never hold commits GitHub lacks; approval is refused until both agree. Never force-push. Without a repository, merges stay local.
 
 Postgres tables: `projects`, `tasks`, `task_deps(task_id, depends_on_id)` with a no-self-dependency check,
 `runs` (cli, session_id, pid, status, exit_code, log_path, error_kind), `events` (jsonb payload), `artifacts`, `approvals`.

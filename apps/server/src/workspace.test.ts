@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -55,6 +56,43 @@ it.each(["untracked.txt", "example.txt"])("keeps the worktree and its hand-off w
   expect(await readFile(join(path, file), "utf8")).toBe("Keep this work");
   expect(await readFile(join(path, ".agent-tasks", task.id, "brief.md"), "utf8")).toBe("The task brief");
   expect(await git(repo.repoPath, "worktree", "list")).toContain(task.id);
+}, 20_000);
+
+it("removes a merged worktree that contains npm workspace links", async () => {
+  const { repo, workspace, task, path } = await repository();
+  await mkdir(join(path, "apps", "api"), { recursive: true });
+  await writeFile(join(path, "apps", "api", "index.js"), "");
+  const head = await workspace.commit(task, await workspace.head(task));
+  await workspace.merge(repo, task, head, async () => true);
+  await mkdir(join(path, "node_modules", "@app"), { recursive: true });
+  await symlink(join(path, "apps", "api"), join(path, "node_modules", "@app", "api"), "junction");
+  await workspace.remove(repo, task);
+  expect(existsSync(path)).toBe(false);
+  expect(existsSync(join(repo.repoPath, "apps", "api", "index.js"))).toBe(true);
+}, 20_000);
+
+it("brings the base into a task branch and leaves conflicts for the worker", async () => {
+  const { repo, workspace, task, path } = await repository();
+  const start = await workspace.head(task);
+  await writeFile(join(path, "CONTACT.md"), "Task note\n");
+  await writeFile(join(path, "example.txt"), "Task edit\n");
+  await workspace.commit(task, start);
+  await writeFile(join(repo.repoPath, "CONTACT.md"), "Base note\n");
+  await writeFile(join(repo.repoPath, "example.txt"), "Base edit\n");
+  await git(repo.repoPath, "add", ".");
+  await git(repo.repoPath, "commit", "-m", "test: edit the same files");
+
+  expect(await workspace.update(repo, task)).toEqual(["example.txt"]);
+  const notes = await readFile(join(path, "CONTACT.md"), "utf8");
+  expect(notes).toContain("Task note");
+  expect(notes).toContain("Base note");
+  expect(notes).not.toContain("<<<<<<<");
+
+  await writeFile(join(path, "example.txt"), "Both edits\n");
+  const head = await workspace.commit(task, await workspace.head(task));
+  expect(await workspace.update(repo, task)).toEqual([]);
+  expect(await workspace.merge(repo, task, head, async () => true)).toBe(head);
+  expect(await readFile(join(repo.repoPath, "example.txt"), "utf8")).toMatch(/^Both edits/);
 }, 20_000);
 
 it("refuses a dirty base and a conflicting merge while preserving both branches", async () => {

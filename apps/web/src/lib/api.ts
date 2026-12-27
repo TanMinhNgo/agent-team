@@ -1,10 +1,10 @@
 "use client";
 
 import {
-  ApiErrorResponse, ProjectDetail, ProjectList, ProjectStreamMessage, ProjectSummary, SettingsView, StatusView,
+  ApiErrorResponse, ProjectDetail, ProjectList, ProjectStreamMessage, ProjectSummary, RunEventList, RunList, SettingsView, StatusView,
 } from "@agent-team/shared";
 import type {
-  CliConcurrency, CreateProjectRequest, EditPlanTaskRequest, RuleParams, SettingsRoles,
+  CliConcurrency, ConnectGithubRequest, CreateProjectRequest, EditPlanTaskRequest, ReassignTaskRequest, RuleParams, SettingsRoles,
 } from "@agent-team/shared";
 import { useCallback, useEffect, useState } from "react";
 
@@ -36,11 +36,13 @@ const send = (method: "POST" | "PUT" | "PATCH", path: string, body: unknown = {}
 
 export const api = {
   createProject: async (body: CreateProjectRequest) => ProjectSummary.parse(await send("POST", "/projects", body)),
+  connectGithub: (id: string, body: ConnectGithubRequest) => send("POST", `/projects/${id}/github`, body),
   editTask: (id: string, taskId: string, body: EditPlanTaskRequest) => send("PATCH", `/projects/${id}/plan/tasks/${taskId}`, body),
   approvePlan: (id: string) => send("POST", `/projects/${id}/plan/approve`),
   askLead: (id: string, note?: string) => send("POST", `/projects/${id}/plan/ask-lead`, note ? { note } : {}),
   task: (id: string, taskId: string, action: "approve" | "request-changes" | "retry" | "resume" | "stop", body?: { note: string } | { runId: string }) =>
     send("POST", `/projects/${id}/tasks/${taskId}/${action}`, body),
+  reassign: (id: string, taskId: string, body: ReassignTaskRequest) => send("POST", `/projects/${id}/tasks/${taskId}/reassign`, body),
   saveRoles: (body: SettingsRoles) => send("PUT", "/settings/roles", body),
   saveConcurrency: (body: CliConcurrency) => send("PUT", "/settings/concurrency", body),
   saveRule: (layer: RuleParams["layer"], content: string) => send("PUT", `/settings/rules/${layer}`, { content }),
@@ -50,14 +52,17 @@ export const api = {
 const mounted = new Set<() => void>();
 export const refresh = () => mounted.forEach((load) => load());
 
-function useApi<T>(schema: Schema<T>, path: string) {
+const get = async <T,>(schema: Schema<T>, path: string, signal: AbortSignal) => schema.parse(await request(path, { signal }));
+
+/** `fetchData` must keep its identity between renders; a new one means new data. */
+function useLoad<T>(fetchData: (signal: AbortSignal) => Promise<T>) {
   const [state, setState] = useState<{ data?: T; error?: ApiError }>({});
   useEffect(() => {
     let current: AbortController | undefined;
     const load = () => {
       current?.abort();
       const mine = (current = new AbortController());
-      request(path, { signal: mine.signal }).then((body) => schema.parse(body)).then(
+      fetchData(mine.signal).then(
         (data) => { if (!mine.signal.aborted) setState({ data }); },
         // Keep the last good data on screen when a refetch fails.
         (e: unknown) => {
@@ -69,11 +74,17 @@ function useApi<T>(schema: Schema<T>, path: string) {
     mounted.add(load);
     window.addEventListener("focus", load);
     return () => { current?.abort(); mounted.delete(load); window.removeEventListener("focus", load); };
-  }, [schema, path]);
+  }, [fetchData]);
   return state;
 }
+const useApi = <T,>(schema: Schema<T>, path: string) => useLoad(useCallback((signal: AbortSignal) => get(schema, path, signal), [schema, path]));
 
-export const useProjects = () => useApi(ProjectList, "/projects");
+// shortcut: loads every project in full; add an overview endpoint when there are more than a few dozen.
+const loadProjects = async (signal: AbortSignal) =>
+  Promise.all((await get(ProjectList, "/projects", signal)).map((p) => get(ProjectDetail, `/projects/${p.id}`, signal)));
+export const useProjectDetails = () => useLoad(loadProjects);
+export const useRuns = () => useApi(RunList, "/runs");
+export const useRunEvents = (id: string) => useApi(RunEventList, `/runs/${id}/events`);
 export const useStatus = () => useApi(StatusView, "/status");
 export const useSettings = () => useApi(SettingsView, "/settings");
 

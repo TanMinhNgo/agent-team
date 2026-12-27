@@ -6,11 +6,12 @@ import { useRouter } from "next/navigation";
 import { CliKind, type EditPlanTaskRequest, type StatusView } from "@agent-team/shared";
 import { useState } from "react";
 import { AskLead } from "@/components/ask-lead";
+import { PAGE } from "@/components/kit";
 import { ActionError, LoadState } from "@/components/load-state";
+import { Pick } from "@/components/pick";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { layoutDag } from "@/lib/dag-layout";
@@ -19,15 +20,6 @@ import { spring } from "@/lib/motion";
 import { checkPlan } from "@/lib/plan-checks";
 import { cn } from "@/lib/utils";
 import { toProject, type Project, type Task } from "@/lib/view";
-
-function Pick({ label, value, options, onChange, invalid, disabled }: { label: string; value: string; options: readonly string[]; onChange: (v: string) => void; invalid?: boolean; disabled?: boolean }) {
-  return (
-    <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger aria-label={label} aria-invalid={invalid} className="h-9 w-full rounded-lg bg-white"><SelectValue /></SelectTrigger>
-      <SelectContent>{options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
-    </Select>
-  );
-}
 
 type Draft = Pick<Task, "role" | "goal" | "cli" | "reviewer" | "maxAttempts"> & { criteria: string[] };
 type Row = Omit<Task, "criteria"> & { criteria: string[] };
@@ -91,28 +83,28 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
   };
 
   return (
-    <main className="flex flex-col gap-6 p-6 lg:p-8">
+    <main className={PAGE}>
       <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
         <div>
-          <p className="text-[15px] text-ink-2"><Link className="text-st-blue hover:underline" href={`/projects/${project.id}`}>{project.name}</Link> / Plan</p>
-          <h1 className="display mt-1 font-heading text-[34px] font-bold">Duyệt plan và giao task</h1>
+          <p className="text-[14px] text-ink-2"><Link className="text-st-blue hover:underline" href={`/projects/${project.id}`}>{project.name}</Link> / Plan</p>
+          <h1 className="display mt-1 text-[24px] font-semibold sm:text-[28px]">Duyệt plan và giao task</h1>
           <p className="mt-1.5 max-w-[64ch] leading-relaxed text-ink-2">{project.leadCli} đã lập plan này. Sửa vai, CLI và tiêu chí ngay trong bảng. Khi duyệt, task không phụ thuộc vào ai sẽ vào hàng đợi ngay.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {approved ? (
-            <p className="rounded-xl bg-st-green/10 px-4 py-3 text-[15px] font-medium text-st-green-ink">Plan đã được duyệt</p>
+            <p className="rounded-xl bg-st-green/10 px-4 py-3 text-[14px] font-medium text-st-green-ink">Plan đã được duyệt</p>
           ) : (
             <>
-              <Button variant="outline" className="h-11 rounded-xl px-4 text-[15px]" disabled={busy || asking} onClick={() => setAsking(true)}>Yêu cầu Lead lập lại</Button>
-              {dirty > 0 && <Button variant="outline" className="h-11 rounded-xl px-4 text-[15px]" disabled={busy || blocked} onClick={() => run(save)}>Lưu {dirty} task đã sửa</Button>}
-              <Button className="h-11 rounded-xl px-5 text-[15px]" disabled={busy || blocked} onClick={approve}>{busy ? "Đang gửi…" : `Duyệt plan, giao ${tasks.length} task`}</Button>
+              <Button variant="outline" disabled={busy || asking} onClick={() => setAsking(true)}>Yêu cầu Lead lập lại</Button>
+              {dirty > 0 && <Button variant="outline" disabled={busy || blocked} onClick={() => run(save)}>Lưu {dirty} task đã sửa</Button>}
+              <Button disabled={busy || blocked} onClick={approve}>{busy ? "Đang gửi…" : `Duyệt plan, giao ${tasks.length} task`}</Button>
             </>
           )}
         </div>
       </header>
       <ActionError message={error} />
       {asking && (
-        <div className="max-w-[70ch] rounded-2xl bg-card p-5 ring-1 ring-black/5">
+        <div className="max-w-[70ch] rounded-2xl bg-card p-5 ring-1 ring-ink/5">
           <AskLead projectId={project.id} onSent={() => router.push(`/projects/${project.id}`)} onCancel={() => setAsking(false)} />
         </div>
       )}
@@ -120,7 +112,7 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
       <section aria-label="Kiểm tra plan" aria-live="polite" className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-2.5">
         {checks.map((c) => (
           <motion.div key={c.title} layout transition={spring}
-            className={cn("rounded-xl bg-card px-4 py-3 ring-1 transition-colors", c.ok ? "ring-black/5" : "bg-st-red/5 ring-st-red")}>
+            className={cn("rounded-xl bg-card px-4 py-3 ring-1 transition-colors", c.ok ? "ring-ink/5" : "bg-st-red/5 ring-st-red")}>
             <p className="flex gap-2 font-semibold">
               <AnimatePresence mode="popLayout" initial={false}>
                 <motion.span key={String(c.ok)} initial={{ scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.4, opacity: 0 }}
@@ -130,7 +122,7 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
               </AnimatePresence>
               {c.title}
             </p>
-            <p className="mt-0.5 text-[14px] leading-snug text-ink-2">{c.detail}</p>
+            <p className="mt-0.5 text-[13px] leading-snug text-ink-2">{c.detail}</p>
           </motion.div>
         ))}
       </section>
@@ -160,7 +152,7 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
                   <TableCell className="whitespace-normal">
                     {t.title}
                     {bad && <span className="block text-[13px] text-st-red-ink">CLI làm và CLI review đang trùng nhau</span>}
-                    {!bad && !!q?.paused && <span className="block text-[13px] text-st-amber-ink">{t.cli} đang tạm dừng, task sẽ phải chờ</span>}
+                    {!bad && !!q?.paused && <span className="block text-[13px] text-st-amber-ink">{t.cli} đang hết hạn mức, task có thể được bàn giao cho CLI khác</span>}
                   </TableCell>
                   <TableCell><Pick label={`Vai ${t.id}`} value={t.role} options={roles.includes(t.role) ? roles : [t.role, ...roles]} disabled={approved} onChange={(v) => update(t.uid, { role: v })} /></TableCell>
                   <TableCell><Pick label={`CLI làm ${t.id}`} value={t.cli} options={CliKind.options} disabled={approved} onChange={(v) => update(t.uid, { cli: CliKind.parse(v) })} /></TableCell>
@@ -180,20 +172,20 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
           <motion.section key={sel.uid} aria-label="Sửa task" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}
             className="elevated min-w-0 flex-[3_1_300px] rounded-2xl bg-card p-5 ring-2 ring-st-blue/40">
             <fieldset disabled={approved} className="flex min-w-0 flex-col gap-4">
-            <h2 className="title text-[22px] font-bold"><span className="text-ink-2">{sel.id}</span> {sel.title}</h2>
+            <h2 className="title text-[22px] font-semibold"><span className="text-ink-2">{sel.id}</span> {sel.title}</h2>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="pr-goal" className="text-[15px] font-semibold">Mô tả cho agent</Label>
-              <Textarea id="pr-goal" rows={3} value={sel.goal} onChange={(e) => update(sel.uid, { goal: e.target.value })} className="rounded-xl text-[15px] leading-relaxed" />
+              <Label htmlFor="pr-goal" className="text-[14px] font-semibold">Mô tả cho agent</Label>
+              <Textarea id="pr-goal" rows={3} value={sel.goal} onChange={(e) => update(sel.uid, { goal: e.target.value })} className="rounded-xl text-[14px] leading-relaxed" />
             </div>
             <div className="flex flex-col gap-2">
-              <span className="text-[15px] font-semibold">Tiêu chí nghiệm thu</span>
+              <span className="text-[14px] font-semibold">Tiêu chí nghiệm thu</span>
               <ul className="flex flex-col gap-2">
                 <AnimatePresence initial={false}>
                   {sel.criteria.map((c, i) => (
                     <motion.li key={i} layout initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={spring}
                       className="flex items-center gap-2">
                       <span className="w-5 font-semibold text-ink-2">{i + 1}</span>
-                      <Input aria-label={`Tiêu chí ${i + 1}`} value={c} onChange={(e) => setCriteria(sel.criteria.map((x, j) => (j === i ? e.target.value : x)))} className="h-10 flex-1 rounded-xl text-[15px]" />
+                      <Input aria-label={`Tiêu chí ${i + 1}`} value={c} onChange={(e) => setCriteria(sel.criteria.map((x, j) => (j === i ? e.target.value : x)))} className="h-10 flex-1 text-[14px]" />
                       <Button type="button" variant="outline" size="icon" aria-label={`Xoá tiêu chí ${i + 1}`} className="size-10 rounded-xl"
                         onClick={() => setCriteria(sel.criteria.filter((_, j) => j !== i))}>
                         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M3 3l8 8M11 3l-8 8" /></svg>
@@ -202,10 +194,10 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
                   ))}
                 </AnimatePresence>
               </ul>
-              <Button type="button" variant="ghost" className="h-10 self-start rounded-xl border border-dashed border-black/25 px-3 text-ink-2"
+              <Button type="button" variant="ghost" className="h-10 self-start rounded-xl border border-dashed border-ink/25 px-3 text-ink-2"
                 onClick={() => setCriteria([...sel.criteria, ""])}>Thêm tiêu chí</Button>
             </div>
-            <div className="flex max-w-[200px] flex-col gap-1.5"><Label htmlFor="pr-att" className="text-[15px] font-semibold">Số lần thử tối đa</Label>
+            <div className="flex max-w-[200px] flex-col gap-1.5"><Label htmlFor="pr-att" className="text-[14px] font-semibold">Số lần thử tối đa</Label>
               <Input id="pr-att" type="number" min={1} max={100} value={sel.maxAttempts} onChange={(e) => update(sel.uid, { maxAttempts: Math.max(1, Math.trunc(Number(e.target.value)) || 1) })} className="h-10 rounded-xl" /></div>
             </fieldset>
           </motion.section>
@@ -213,19 +205,19 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
 
         <aside className="flex flex-[2_1_300px] flex-col gap-4">
           <section className="elevated rounded-2xl bg-card p-5">
-            <h2 className="title mb-2.5 text-[19px] font-semibold">Thứ tự chạy dự kiến</h2>
+            <h2 className="title mb-2.5 text-[18px] font-semibold">Thứ tự chạy dự kiến</h2>
             <ol className="flex flex-col gap-2">
               {waves.map((w) => (
-                <li key={w.col} className="grid grid-cols-[64px_1fr] gap-2 text-[15px]">
+                <li key={w.col} className="grid grid-cols-[64px_1fr] gap-2 text-[14px]">
                   <span className="font-semibold">Đợt {w.col + 1}</span>
                   <span>{w.ids.join(", ")}<span className="block text-[13px] text-ink-2">{load(w.ids)}</span></span>
                 </li>
               ))}
             </ol>
           </section>
-          {project.leadNotes.length > 0 && <section className="rounded-2xl bg-card p-5 ring-1 ring-black/5">
-            <h2 className="title mb-2 text-[19px] font-semibold">Ghi chú của Lead</h2>
-            <ul className="flex list-disc flex-col gap-1.5 pl-5 text-[15px] leading-snug">{project.leadNotes.map((n) => <li key={n}>{n}</li>)}</ul>
+          {project.leadNotes.length > 0 && <section className="rounded-2xl bg-card p-5 ring-1 ring-ink/5">
+            <h2 className="title mb-2 text-[18px] font-semibold">Ghi chú của Lead</h2>
+            <ul className="flex list-disc flex-col gap-1.5 pl-5 text-[14px] leading-snug">{project.leadNotes.map((n) => <li key={n}>{n}</li>)}</ul>
           </section>}
         </aside>
       </div>

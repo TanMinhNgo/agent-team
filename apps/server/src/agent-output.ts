@@ -1,5 +1,5 @@
 import { findCycle } from "@agent-team/core";
-import { Plan, Review, SubmitPlanRequest, type AgentEvent, type RoleConfig } from "@agent-team/shared";
+import { Plan, Review, SubmitPlanRequest, type AgentEvent, type RoleConfig, type TaskEvidence } from "@agent-team/shared";
 import { z } from "zod";
 
 export function leadPrompt(project: { idea: string; constraints: string[]; limits: unknown }, roles: RoleConfig["roles"],
@@ -7,6 +7,8 @@ export function leadPrompt(project: { idea: string; constraints: string[]; limit
   return [
     "Create a dependency-ordered implementation plan. Read only. Use actual role names and distinct work/review CLIs.",
     "Respond with one JSON object matching the schema. Write titles, goals, acceptance criteria and lead notes in Vietnamese.",
+    "Every acceptance criterion must be provable by reading files, by the host verifier (npm install, test, lint and build), " +
+      "or by the shell commands in that role's allowedTools. Leave other runtime checks to lead notes.",
     "Project:", JSON.stringify(project, null, 2), "Roles:", JSON.stringify(roles, null, 2),
     humanRequirements(changes),
     "Tracked files (partial):", files, "Instructions:", rules, "JSON schema:", JSON.stringify(z.toJSONSchema(SubmitPlanRequest)),
@@ -18,15 +20,23 @@ export function humanRequirements(changes: readonly string[]) {
     "Follow the latest request where requests conflict. " + JSON.stringify(changes);
 }
 
-export function reviewPrompt(task: { specId: string; goal: string; acceptanceCriteria: string[] }, diff: string, rules: string,
-  changes: readonly string[] = []) {
+export function reviewPrompt(task: { id: string; specId: string; goal: string; acceptanceCriteria: string[] }, diff: string, rules: string,
+  changes: readonly string[] = [], checks: TaskEvidence["checks"] = []) {
   return [
     "Review the candidate against the criteria. Read only. If you lack evidence or find issues, request changes.",
     "Return one JSON object. Set taskId to the supplied specId. Write summary and findings in Vietnamese.",
     JSON.stringify({ specId: task.specId, goal: task.goal, acceptanceCriteria: task.acceptanceCriteria }),
     humanRequirements(changes),
     "In criteria, report each original acceptance criterion by zero-based index with met and short proof of what you checked.",
+    "For every criterion with met false, proof must say exactly what is missing or wrong (file, command or output), and fix must say " +
+      "the concrete change that would make it pass and who can make it: the worker, or a person when it needs access the worker lacks.",
     "Apply human changes to conflicting criteria and evaluate additional requirements in the overall verdict. Omit evidence you cannot confirm.",
+    `The host verifier, not the worker, ran these commands on this exact candidate with Node ${process.version}. ` +
+      "Accept its results as proof that they ran, even when the worker reports it was not allowed to run them:",
+    JSON.stringify(checks),
+    "A passing host test that exercises a criterion proves that criterion, including database or server behavior.",
+    `The worker's final report is the summary in .agent-tasks/${task.id}/result.json. If the task asks for a report, that summary is ` +
+      "the deliverable and an empty diff is expected.",
     "Instructions:", rules, "JSON schema:", JSON.stringify(z.toJSONSchema(Review, { unrepresentable: "any" })),
     "Candidate diff (may be truncated):", diff,
   ].join("\n");

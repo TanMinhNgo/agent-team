@@ -5,14 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ApiErrorResponse, ProjectDetail, ProjectList, ProjectPlan, ProjectStreamMessage,
-  ProjectSummary, SettingsView, StatusView, TaskView, type ApiPlanTask,
+  ProjectSummary, RunEventList, RunList, SettingsView, StatusView, TaskView, type ApiPlanTask,
 } from "@agent-team/shared";
 import { eq, inArray } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "./app.js";
-import { activity, approvals, projects, runs, taskDeps, tasks } from "./db/schema.js";
+import { activity, approvals, events, projects, runs, taskDeps, tasks } from "./db/schema.js";
 import { database, loadEnv, rootPath, RuntimeEnv } from "./runtime.js";
 
 const origin = "http://localhost:3000";
@@ -182,6 +182,29 @@ it("applies every task action and rejects duplicate clicks", async () => {
   expect(updated.tasks.find(t => t.specId === "changes")?.note).toBe("Show the result");
   expect(updated.tasks.find(t => t.specId === "stop")?.runs[0]?.status).toBe("failed");
   expect(updated.feed.filter(item => item.taskId)).toHaveLength(5);
+});
+
+it("lists runs across projects with their tokens and log", async () => {
+  const path = await create();
+  await submit(path, [task("a")]);
+  const member = (await detail(path)).tasks[0]!;
+  const db = connection!.db;
+  const [run] = await db.insert(runs).values({ taskId: member.id, cli: "claude", status: "succeeded" }).returning();
+  const lead = (await db.insert(runs).values({ projectId: path.split("/").at(-1)!, kind: "lead", cli: "codex", status: "failed" }).returning())[0]!;
+  try {
+    await db.insert(events).values({ runId: run!.id, payload: { type: "result", payload: { total_cost_usd: 0.5, usage: { input_tokens: 10, output_tokens: 4 } } } });
+    const list = RunList.parse(await (await call("/runs")).json());
+    expect(list.find(r => r.id === run!.id)).toMatchObject({
+      kind: "work", projectName: "Integration", task: { id: member.id, specId: "a" }, usage: { input: 10, output: 4, costUsd: 0.5 },
+    });
+    expect(list.find(r => r.id === lead.id)).toMatchObject({ kind: "lead", projectId: lead.projectId, task: null, usage: null });
+    expect(RunEventList.parse(await (await call(`/runs/${run!.id}/events`)).json())).toHaveLength(1);
+    await error(await call(`/runs/${randomUUID()}/events`), 404, "NOT_FOUND");
+    await error(await call("/runs/nope/events"), 400, "VALIDATION_ERROR");
+  } finally {
+    await db.delete(events).where(eq(events.runId, run!.id));
+    await db.delete(runs).where(eq(runs.id, lead.id));
+  }
 });
 
 it("delivers project and task updates over SSE", async () => {

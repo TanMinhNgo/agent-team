@@ -1,9 +1,9 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import {
   Plan, SubmitPlanRequest, TaskStatus,
-  type ActivityItem, type CreateProjectRequest, type EditPlanTaskRequest, type ProjectDetail,
-  type ProjectPlan, type ProjectSummary, type RunEventView, type RunView, type TaskView,
+  type ActivityItem, type ConnectGithubRequest, type CreateProjectRequest, type EditPlanTaskRequest, type ProjectDetail, type ReassignTaskRequest,
+  type ProjectPlan, type ProjectSummary, type RunEventView, type RunSummary, type RunView, type TaskView,
 } from "@agent-team/shared";
 import { findCycle, getReadyTasks, transition, type TaskEvent } from "@agent-team/core";
 import { activity, approvals, events, projects, runs, taskDeps, tasks } from "./db/schema.js";
@@ -11,6 +11,7 @@ import { PHASE_EXECUTION, type PhaseExecutionPort } from "./execution-port.js";
 import { ApiError } from "./http.js";
 import { ProjectEvents } from "./project-events.js";
 import { repoPath } from "./repo-path.js";
+import { runUsage } from "./run-usage.js";
 import type { Database } from "./runtime.js";
 
 export const DB = Symbol("Database");
@@ -33,6 +34,21 @@ export function nextState(task: TaskRow, event: TaskEvent) {
   } catch {
     throw conflict("Trạng thái hiện tại của tác vụ không hỗ trợ thao tác này.");
   }
+}
+
+/** Which CLI role the task needs next: its worker, its reviewer, or neither while the verifier runs. */
+export function stage({ status, pausedFrom }: Pick<TaskRow, "status" | "pausedFrom">) {
+  const current = status === "paused" ? pausedFrom : status;
+  if (current === "reviewing") return "review";
+  return current === "running" || current === "ready" || current === "changes_requested" ? "work" : undefined;
+}
+
+function runView(run: typeof runs.$inferSelect) {
+  return {
+    id: run.id, cli: run.cli, attempt: run.attempt, status: run.status,
+    startedAt: (run.startedAt ?? run.createdAt).toISOString(), finishedAt: run.finishedAt?.toISOString() ?? null,
+    sessionId: run.sessionId, exitCode: run.exitCode, errorKind: run.errorKind,
+  };
 }
 
 function summary({ leadNotes: _, createdAt, ...project }: ProjectRow,
@@ -106,15 +122,10 @@ export class ProjectsService {
       const totals = members.map(task => ({ status: task.status, total: 1 }));
       const views: TaskView[] = members.map(task => {
         const { id, specId, title, goal, role, cli, reviewer, status, attempts, maxAttempts,
-          acceptanceCriteria, note, branch, mergedSha, evidence } = task;
-        const view = (run: typeof runs.$inferSelect) => ({
-          id: run.id, cli: run.cli, attempt: run.attempt, status: run.status,
-          startedAt: (run.startedAt ?? run.createdAt).toISOString(), finishedAt: run.finishedAt?.toISOString() ?? null,
-          sessionId: run.sessionId, exitCode: run.exitCode, errorKind: run.errorKind,
-        });
+          acceptanceCriteria, note, branch, mergedSha, evidence, prNumber, prUrl, prState, prError } = task;
         const taskRuns = runRows.filter(({ run }) => run.taskId === id);
         const runViews: RunView[] = taskRuns.flatMap(({ run }) =>
-          run.kind === "work" || run.kind === "review" ? [{ ...view(run), kind: run.kind }] : []);
+          run.kind === "work" || run.kind === "review" ? [{ ...runView(run), kind: run.kind }] : []);
         const verifier = taskRuns.find(({ run }) => run.kind === "verify")?.run;
         const eventViews: RunEventView[] = eventRows.filter(row => row.taskId === id).map(({ event }) => ({
           id: event.id, runId: event.runId, ts: event.ts.toISOString(), payload: event.payload as RunEventView["payload"],
@@ -122,8 +133,9 @@ export class ProjectsService {
         return {
           id, specId, title, goal, role, cli, reviewer, status, attempts, maxAttempts, acceptanceCriteria,
           dependsOn: deps.filter(dep => dep.taskId === id).map(dep => dep.dependsOnId),
-          note, branch, mergedSha, evidence, runs: runViews, events: eventViews,
-          ...(verifier && { verifierRun: view(verifier) }),
+          note, branch, mergedSha, evidence, prError, pr: prNumber && prUrl && prState ? { number: prNumber, url: prUrl, state: prState } : null,
+          runs: runViews, events: eventViews,
+          ...(verifier && { verifierRun: runView(verifier) }),
         };
       });
       return {
@@ -133,15 +145,58 @@ export class ProjectsService {
     }, { isolationLevel: "repeatable read", accessMode: "read only" });
   }
 
+  /** Every run of every project, newest first. */
+  // shortcut: returns the latest 500 runs, add paging when the history outgrows that.
+  async runs(): Promise<RunSummary[]> {
+    const rows = await this.db.select({
+      run: runs, project: { id: projects.id, name: projects.name }, task: { id: tasks.id, specId: tasks.specId, title: tasks.title },
+      result: sql<unknown>`(select ${events.payload}->'payload' from ${events} where ${events.runId} = ${runs.id}
+        and ${events.payload}->>'type' = 'result' order by ${events.ts} desc limit 1)`,
+    }).from(runs).leftJoin(tasks, eq(tasks.id, runs.taskId))
+      .innerJoin(projects, sql`${projects.id} = coalesce(${runs.projectId}, ${tasks.projectId})`)
+      .orderBy(desc(runs.createdAt), asc(runs.id)).limit(500);
+    return rows.map(({ run, project, task, result }) => ({
+      ...runView(run), kind: run.kind, projectId: project.id, projectName: project.name, task, usage: runUsage(result),
+    }));
+  }
+
+  async runEvents(runId: string): Promise<RunEventView[]> {
+    const [run] = await this.db.select({ id: runs.id }).from(runs).where(eq(runs.id, runId));
+    if (!run) throw notFound("lượt chạy");
+    const rows = await this.db.select().from(events).where(eq(events.runId, runId))
+      .orderBy(desc(events.ts), asc(events.id)).limit(500);
+    return rows.map(event => ({ ...event, ts: event.ts.toISOString(), payload: event.payload as RunEventView["payload"] }));
+  }
+
   async create(input: CreateProjectRequest) {
     const resolved = await repoPath(input);
+    const github = input.github && await this.connect({ ...input, repoPath: resolved }, input.github);
     const row = await this.db.transaction(async db => {
-      const [project] = await db.insert(projects).values({ ...input, repoPath: resolved }).returning();
+      const [project] = await db.insert(projects).values({ ...input, repoPath: resolved, github }).returning();
       await this.addActivity(db, project!.id, "Đã tạo dự án. Đang chờ Lead lập kế hoạch.");
       await this.execution.askLead(project!.id, db);
       return project!;
     });
     return summary(row, []);
+  }
+
+  private connect(project: Pick<ProjectRow, "repoPath" | "repoMode" | "baseBranch">, request: ConnectGithubRequest) {
+    if (!this.execution.connectGithub) throw conflict("Máy chủ này chưa hỗ trợ kết nối GitHub.");
+    return this.execution.connectGithub(project, request);
+  }
+
+  async connectGithub(id: string, request: ConnectGithubRequest) {
+    await this.db.transaction(async db => {
+      const project = await this.project(db, id, true);
+      const [open] = await db.select({ id: tasks.id }).from(tasks)
+        .where(and(eq(tasks.projectId, id), isNotNull(tasks.prNumber), ne(tasks.status, "done"))).limit(1);
+      if (open) throw conflict("Dự án còn pull request chưa merge nên chưa thể đổi repo GitHub.");
+      const github = await this.connect(project, request);
+      await db.update(projects).set({ github }).where(eq(projects.id, id));
+      await this.addActivity(db, id, `Đã kết nối GitHub ${github} và đẩy nhánh ${project.baseBranch} lên.`, "green");
+    });
+    this.bus.publish({ type: "project.updated", projectId: id });
+    return this.detail(id);
   }
 
   async plan(id: string) {
@@ -261,7 +316,7 @@ export class ProjectsService {
           (last.errorKind === "process" || last.errorKind === "timeout")) event = "retry_review";
       }
       const state = nextState(task, event);
-      const mergedSha = action === "approve" && this.execution.merge ? await this.execution.merge(project, task) : undefined;
+      const landed = action === "approve" && this.execution.merge ? await this.execution.merge(project, task) : undefined;
       if (action === "stop") {
         const [run] = await db.update(runs).set({ status: "failed", finishedAt: new Date(), errorKind: "stopped" })
           .where(and(eq(runs.taskId, taskId), eq(runs.id, input.runId!), inArray(runs.status, ["queued", "running"])))
@@ -276,7 +331,7 @@ export class ProjectsService {
           .where(eq(runs.id, run.id));
       }
       const note = action === "request_changes" ? input.note : action === "retry" ? null : undefined;
-      await db.update(tasks).set({ ...state, note, mergedSha }).where(eq(tasks.id, taskId));
+      await db.update(tasks).set({ ...state, note, ...landed }).where(eq(tasks.id, taskId));
       if (action === "approve" || action === "request_changes") {
         await db.insert(approvals).values({ projectId: id, taskId, decision: action, actor: "local-user", note });
       }
@@ -295,7 +350,7 @@ export class ProjectsService {
       };
       const tones = { approve: "green", request_changes: "amber", retry: "blue", resume: "blue", stop: "red" } as const;
       await this.addActivity(db, id, input.note ? messages[action] + " " + input.note : messages[action], tones[action], taskId);
-      if (mergedSha) merged = { project, task };
+      if (landed) merged = { project, task };
       return others;
     });
     if (merged) await this.execution.merged?.(merged.project, merged.task);
@@ -303,6 +358,33 @@ export class ProjectsService {
     if (action === "retry" || action === "approve" || action === "request_changes") await this.execution.tasksReady(id);
     if (action === "resume") await this.execution.taskResumed(id, taskId);
     if (action === "stop") await this.execution.runStopped(id, taskId, input.runId!);
+    return (await this.detail(id)).tasks.find(task => task.id === taskId)!;
+  }
+
+  async reassign(id: string, taskId: string, { cli, reviewer }: ReassignTaskRequest) {
+    await this.db.transaction(async db => {
+      const project = await this.project(db, id, true);
+      if (project.phase !== "running") throw conflict("Dự án chưa bắt đầu.");
+      const [task] = await db.select().from(tasks).where(and(eq(tasks.id, taskId), eq(tasks.projectId, id))).for("update");
+      if (!task) throw notFound("tác vụ");
+      if (task.status === "done") throw conflict("Tác vụ đã được hợp nhất.");
+      if (task.cli === cli && task.reviewer === reviewer) return;
+      const started = await db.select({ cli: runs.cli, kind: runs.kind, status: runs.status }).from(runs)
+        .where(and(eq(runs.taskId, taskId), ne(runs.kind, "verify"), isNotNull(runs.startedAt)));
+      if (started.some(run => run.status === "running")) throw conflict("Hãy dừng lượt chạy hiện tại trước khi đổi CLI.");
+      if (started.some(run => run.kind === "work" && run.cli === reviewer)) {
+        throw conflict(reviewer + " đã từng làm tác vụ này nên không thể đánh giá. Hãy chọn CLI khác.");
+      }
+      const kind = stage(task);
+      const moved = kind === "review" ? task.reviewer !== reviewer : kind === "work" && task.cli !== cli;
+      if (moved) await db.delete(runs).where(and(eq(runs.taskId, taskId), eq(runs.status, "queued")));
+      await db.update(tasks).set({ cli, reviewer,
+        ...(moved && task.status === "paused" && { ...nextState(task, "resume"), note: null }),
+      }).where(eq(tasks.id, taskId));
+      await this.addActivity(db, id, `Đã đổi CLI: ${cli} thực hiện, ${reviewer} đánh giá.`, "blue", taskId);
+    });
+    this.bus.publish({ type: "task.updated", projectId: id, taskId });
+    await this.execution.tasksReady(id);
     return (await this.detail(id)).tasks.find(task => task.id === taskId)!;
   }
 

@@ -42,6 +42,15 @@ function invocation(cli: CliKind, env: NodeJS.ProcessEnv): [string, ...string[]]
   return [file];
 }
 
+export function cliInstalled(cli: CliKind) {
+  try {
+    invocation(cli, childEnvironment());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function cliArgs(cli: CliKind, request: RunRequest) {
   const { sessionId } = request;
   if (sessionId && (!/^[\w.-]{1,200}$/.test(sessionId) || sessionId.startsWith("-"))) throw Error("Invalid CLI session ID");
@@ -73,7 +82,7 @@ class CliRunner implements AgentRunner {
     const abort = new AbortController();
     try {
       const args = cliArgs(this.cli, request);
-      const env = childEnvironment();
+      const env = { ...childEnvironment(), ...request.env };
       const [file, ...prefix] = invocation(this.cli, env);
       const commands = shellCommands(request.allowedTools);
       const prompt = request.readOnly ? request.prompt : request.prompt + "\n\n" +

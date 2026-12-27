@@ -12,11 +12,11 @@ export function AskLead({ projectId, onSent, onCancel }: { projectId: string; on
   const [note, setNote] = useState("");
   return (
     <form className="flex w-full flex-col gap-2.5" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api.askLead(projectId, note.trim()))) onSent?.(); }}>
-      <Label htmlFor="ask-lead" className="text-[15px] font-semibold">Lead cần làm khác đi điều gì? (không bắt buộc)</Label>
-      <Textarea id="ask-lead" rows={3} autoFocus={!!onCancel} maxLength={4000} value={note} onChange={(e) => setNote(e.target.value)} className="rounded-xl bg-white text-[15px] leading-relaxed" />
+      <Label htmlFor="ask-lead" className="text-[14px] font-semibold">Lead cần làm khác đi điều gì? (không bắt buộc)</Label>
+      <Textarea id="ask-lead" rows={3} autoFocus={!!onCancel} maxLength={4000} value={note} onChange={(e) => setNote(e.target.value)} className="rounded-xl bg-card text-[14px] leading-relaxed" />
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy} className="h-11 rounded-xl px-4 text-[15px]">{busy ? "Đang gửi…" : "Yêu cầu Lead lập lại"}</Button>
-        {onCancel && <Button type="button" variant="outline" className="h-11 rounded-xl px-4 text-[15px]" onClick={onCancel}>Huỷ</Button>}
+        <Button type="submit" disabled={busy}>{busy ? "Đang gửi…" : "Yêu cầu Lead lập lại"}</Button>
+        {onCancel && <Button type="button" variant="outline" onClick={onCancel}>Huỷ</Button>}
       </div>
       <ActionError message={error} />
     </form>

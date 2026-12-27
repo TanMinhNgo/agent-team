@@ -26,6 +26,9 @@ export const TONE: Record<Tone, { lamp: string; ink: string }> = {
   blue: { lamp: "var(--color-st-blue)", ink: "var(--color-st-blue)" },
 };
 
+/** Soft-surface colour class for chips and board columns. */
+export const TINT: Record<Tone, string> = { off: "c-slate", green: "c-green", amber: "c-amber", red: "c-red", blue: "c-indigo" };
+
 /** The main route a task travels; side states sit at the step they branched from. */
 export const PIPELINE: { status: TaskStatus; label: string }[] = [
   { status: "draft", label: "Nháp" },

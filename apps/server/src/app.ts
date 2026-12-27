@@ -5,7 +5,7 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { json } from "express";
 import type { ErrorRequestHandler, RequestHandler } from "express";
 import { EmptyRequest } from "@agent-team/shared";
-import { ProjectsController, SettingsController } from "./controllers.js";
+import { ProjectsController, RunsController, SettingsController } from "./controllers.js";
 import { PHASE_EXECUTION, noExecution, type PhaseExecutionPort } from "./execution-port.js";
 import { Execution, type ExecutionOptions } from "./execution.js";
 import { ApiError, ApiErrorFilter, localRequests, parse, respondError } from "./http.js";
@@ -26,7 +26,7 @@ type Options = {
 export async function createApp(options: Options) {
   const runner = options.executionOptions ? new Execution(options.executionOptions, options.redisUrl) : undefined;
   @Module({
-    controllers: [ProjectsController, SettingsController],
+    controllers: [ProjectsController, RunsController, SettingsController],
     providers: [
       ProjectsService, ProjectEvents, SettingsService,
       { provide: DB, useValue: options.db },

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Inject, Injectable } from "@nestjs/common";
-import { count, inArray } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { createClient } from "redis";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { CliConcurrency, CliKind, RuleContent, SettingsRoles, SettingsView, type RuleParams, type StatusView } from "@agent-team/shared";
@@ -88,7 +88,8 @@ export class SettingsService {
   async status(): Promise<StatusView> {
     const [counts, redis, concurrency] = await Promise.all([
       this.db.select({ cli: runs.cli, kind: runs.kind, status: runs.status, total: count() }).from(runs)
-        .where(inArray(runs.status, ["queued", "running", "paused"])).groupBy(runs.cli, runs.kind, runs.status)
+        // A paused run keeps its status as history; only one with a resume time still holds its CLI.
+        .where(or(inArray(runs.status, ["queued", "running"]), and(eq(runs.status, "paused"), isNotNull(runs.resumeAt)))).groupBy(runs.cli, runs.kind, runs.status)
         .catch(() => null),
       this.redisHealth(), this.concurrency(),
     ]);

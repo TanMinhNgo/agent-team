@@ -17,7 +17,7 @@ export function TrackDiagram({ tasks, selectedId, onSelect }: { tasks: Task[]; s
   const cols = Math.max(...placed.map((p) => p.col)) + 1;
 
   return (
-    <section aria-label="Sơ đồ task" className="elevated overflow-x-auto rounded-2xl bg-card p-4">
+    <section aria-label="Sơ đồ task" className="elevated dotted-ground overflow-x-auto rounded-2xl p-4">
       <div className="relative" style={{ width, height: height + TOP }}>
         {Array.from({ length: cols }, (_, c) => (
           <span key={c} className="absolute top-0 text-[13px] font-semibold text-ink-2" style={{ left: c * COL_W }}>
@@ -66,9 +66,9 @@ export function TrackDiagram({ tasks, selectedId, onSelect }: { tasks: Task[]; s
                   onClick={() => onSelect(t.id)}
                   aria-pressed={selected}
                   className={cn(
-                    "relative flex size-full flex-col justify-between rounded-xl border bg-fill px-3 py-2 text-left transition-[transform,background-color] duration-150 hover:bg-white active:scale-[0.97] motion-reduce:active:scale-100",
-                    gate ? "border-st-blue shadow-[0_0_0_3px_#fff,0_0_0_5px_var(--color-st-blue)]" : "border-black/10",
-                    t.status === "draft" && "border-dashed border-black/25",
+                    "relative flex size-full flex-col justify-between rounded-2xl border bg-card shadow-(--shadow-1) px-3 py-2 text-left transition-[transform,background-color] duration-150 hover:bg-card active:scale-[0.97] motion-reduce:active:scale-100",
+                    gate ? "border-st-blue shadow-[0_0_0_3px_var(--card),0_0_0_5px_var(--color-st-blue)]" : "border-ink/10",
+                    t.status === "draft" && "border-dashed border-ink/25",
                   )}
                 >
                   {/* Selection ring glides from the previous task to this one. */}
@@ -78,14 +78,14 @@ export function TrackDiagram({ tasks, selectedId, onSelect }: { tasks: Task[]; s
                   )}
                   <span className="flex items-start gap-2">
                     <Lamp status={t.status} className="mt-0.5" />
-                    <span title={t.title} className="line-clamp-2 min-w-0 text-[14.5px] font-medium leading-tight"><span className="text-ink-2">{t.id}</span> {t.title}</span>
+                    <span title={t.title} className="line-clamp-2 min-w-0 text-[13.5px] font-medium leading-tight"><span className="text-ink-2">{t.id}</span> {t.title}</span>
                   </span>
-                  <span className="flex justify-between text-[12.5px] text-ink-2">
-                    <span className="truncate">{t.role}</span><span className="shrink-0">{met}/{t.criteria.length} tiêu chí</span>
+                  <span className="flex justify-between gap-2 text-[12.5px] text-ink-2">
+                    <span className="truncate">{t.role}{t.attempts > 1 && ` · lần ${t.attempts}/${t.maxAttempts}`}</span><span className="shrink-0">{met}/{t.criteria.length} tiêu chí</span>
                   </span>
-                  <span className="flex justify-between text-[13px]">
-                    <span className="font-semibold">{STATUS[t.status].label}</span>
-                    <span>{t.cli}{t.attempts > 1 && `, lần ${t.attempts}/${t.maxAttempts}`}</span>
+                  <span className="flex justify-between gap-2 text-[13px]">
+                    <span className="truncate font-semibold">{STATUS[t.status].label}</span>
+                    <span className="shrink-0">{t.cli}</span>
                   </span>
                 </button>
               </motion.li>

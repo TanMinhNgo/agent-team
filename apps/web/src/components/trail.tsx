@@ -12,7 +12,7 @@ export function Trail({ status, times, size = "sm" }: { status: TaskStatus; time
   const pct = (at / (PIPELINE.length - 1)) * 100;
   return (
     <div className="relative" aria-label={`Tiến trình: bước ${at + 1}/${PIPELINE.length}`} role="img">
-      <div className="absolute inset-x-[7%] top-[6px] h-[3px] rounded-full bg-black/10" aria-hidden>
+      <div className="absolute inset-x-[7%] top-[6px] h-[3px] rounded-full bg-ink/10" aria-hidden>
         <motion.div className="h-full rounded-full bg-ink" initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={spring} />
       </div>
       <ol className="relative flex">
@@ -22,11 +22,11 @@ export function Trail({ status, times, size = "sm" }: { status: TaskStatus; time
               className={cn(
                 "size-[15px] rounded-full border-2 transition-colors",
                 i < at && "border-ink bg-ink",
-                i === at && "border-ink bg-white ring-4 ring-black/10",
-                i > at && "border-black/25 bg-white",
+                i === at && "border-ink bg-card ring-4 ring-ink/10",
+                i > at && "border-ink/25 bg-card",
               )}
             />
-            <span className={cn("leading-tight", size === "lg" ? "text-[14px]" : "text-[12px]", i === at ? "font-semibold text-ink" : "text-ink-2")}>{s.label}</span>
+            <span className={cn("leading-tight", size === "lg" ? "text-[13px]" : "text-[12px]", i === at ? "font-semibold text-ink" : "text-ink-2")}>{s.label}</span>
             {times && <span className="font-mono text-[12px] text-ink-2">{times[i] || "–"}</span>}
           </li>
         ))}

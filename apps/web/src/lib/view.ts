@@ -10,6 +10,7 @@ export type Task = {
   criteria: TaskEvidence["criteria"]; checks: TaskEvidence["checks"]; files: TaskEvidence["files"];
   review?: TaskEvidence["review"]; runs: RunView[]; events: LogLine[];
   note: string | null; branch: string | null; mergedSha: string | null;
+  pr?: TaskView["pr"]; prError?: string | null;
 };
 export type Project = Omit<ProjectDetail, "tasks"> & { tasks: Task[] };
 
@@ -49,13 +50,30 @@ export function logLine(ts: string, payload: unknown): LogLine {
       const name = str(p.name);
       return { t, kind: TOOL_KIND.find(([re]) => re.test(name))?.[1] ?? "tool", text: (toolTarget(p.payload) ?? name).slice(0, 400) };
     }
-    case "result": return { t, kind: "result", text: str(p.payload).slice(0, 400) };
+    case "result": {
+      const body = (p.payload && typeof p.payload === "object" ? p.payload : {}) as Record<string, unknown>;
+      return { t, kind: "result", text: str(body.response ?? body.result ?? p.payload).slice(0, 400) };
+    }
     case "rejected": return { t, kind: "error", text: `Bị từ chối quyền: ${str(p.reason)}`.slice(0, 400) };
     case "error": return { t, kind: "error", text: str(p.message) };
     case "raw": return { t, kind: "system", text: str(p.line).slice(0, 400) };
   }
   const kinds: LogKind[] = ["init", "read", "edit", "bash", "result", "error", "system"];
   return { t, kind: kinds.find((k) => k === p.kind) ?? "system", text: typeof p.text === "string" ? p.text : str(payload).slice(0, 400) };
+}
+
+/** Antigravity's older logs hold one answer as many tiny messages; join them back into the text a person can read. */
+export function logLines(events: TaskView["events"], runs: TaskView["runs"]): LogLine[] {
+  const lines: LogLine[] = [];
+  let previous: string | undefined;
+  for (const e of events) {
+    const line = logLine(e.ts, e.payload);
+    const streamed = line.kind === "message" && runs.some((r) => r.id === e.runId && r.cli === "agy") ? e.runId : undefined;
+    if (streamed && streamed === previous) lines.at(-1)!.text += line.text;
+    else lines.push(line);
+    previous = streamed;
+  }
+  return lines;
 }
 
 export function toProject(detail: ProjectDetail): Project {
@@ -66,7 +84,7 @@ export function toProject(detail: ProjectDetail): Project {
     criteria: evidence?.criteria.length ? evidence.criteria : acceptanceCriteria.map((text) => ({ text, met: null })),
     checks: evidence?.checks ?? [], files: evidence?.files ?? [], review: evidence?.review,
     // The API returns newest first; people read runs and logs top to bottom.
-    runs: runs.toReversed(), events: events.toReversed().map((e) => logLine(e.ts, e.payload)),
+    runs: runs.toReversed(), events: logLines(events.toReversed(), runs),
   });
   return { ...detail, tasks: detail.tasks.map(task) };
 }

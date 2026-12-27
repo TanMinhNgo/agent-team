@@ -9,13 +9,16 @@ export const ProjectParams = z.strictObject({ id: uid });
 export const TaskParams = ProjectParams.extend({ taskId: uid });
 export const ProjectPhase = z.enum(["planning", "plan_review", "running"]);
 export const ProjectLimits = z.strictObject({ maxParallelTasks: z.int().min(1).max(32).default(4) });
+/** `repo` is "owner/name", a github.com URL, or a bare name in the signed-in account. `create` makes a private repository. */
+export const ConnectGithubRequest = z.strictObject({ repo: text.max(200), create: z.boolean() });
 export const CreateProjectRequest = z.strictObject({
   name: text.max(200), idea: text.max(20000), constraints: z.array(text.max(4000)).max(50).default([]),
   repoPath: text.max(4096), repoMode: z.enum(["new", "existing"]),
   baseBranch: text.max(255).default("main"), leadCli: CliKind.default("claude"),
-  limits: ProjectLimits.default({ maxParallelTasks: 4 }),
+  limits: ProjectLimits.default({ maxParallelTasks: 4 }), github: ConnectGithubRequest.optional(),
 });
 export const ProjectSummary = CreateProjectRequest.extend({
+  github: z.string().nullable().optional(),
   id: uid, phase: ProjectPhase, createdAt: timestamp, counts: z.record(TaskStatus, z.int().nonnegative()),
 });
 export const ProjectList = z.array(ProjectSummary);
@@ -42,9 +45,18 @@ export const RunView = z.object({
   exitCode: z.int().nullable(), errorKind: z.string().nullable(),
 });
 export const RunEventView = z.object({ id: uid, runId: uid, ts: timestamp, payload: z.json() });
+export const RunParams = z.strictObject({ runId: uid });
+/** Fresh tokens only (cache reads excluded); `costUsd` is null unless the CLI reports it. */
+export const RunUsage = z.object({ input: z.int().nonnegative(), output: z.int().nonnegative(), costUsd: z.number().nonnegative().nullable() });
+export const RunSummary = RunView.extend({
+  kind: z.enum(["work", "review", "verify", "lead"]), projectId: uid, projectName: text,
+  task: z.object({ id: uid, specId: text, title: text }).nullable(), usage: RunUsage.nullable(),
+});
+export const RunList = z.array(RunSummary);
+export const RunEventList = z.array(RunEventView);
 export const TaskEvidence = z.object({
-  criteria: z.array(z.object({ text, met: z.boolean().nullable(), proof: z.string().optional() })),
-  checks: z.array(z.object({ name: z.enum(["test", "lint", "build"]), ok: z.boolean(), detail: z.string() })),
+  criteria: z.array(z.object({ text, met: z.boolean().nullable(), proof: z.string().optional(), fix: z.string().optional() })),
+  checks: z.array(z.object({ name: z.enum(["install", "test", "lint", "build"]), ok: z.boolean(), detail: z.string() })),
   files: z.array(z.object({
     path: text, add: z.int().nonnegative(), del: z.int().nonnegative(),
     lines: z.array(z.object({
@@ -62,6 +74,8 @@ export const TaskView = z.object({
   mergedSha: z.string().nullable(), runs: z.array(RunView), events: z.array(RunEventView),
   verifierRun: RunView.omit({ kind: true }).optional(),
   evidence: TaskEvidence.nullable(),
+  pr: z.object({ number: z.int().positive(), url: z.url(), state: z.enum(["open", "closed", "merged"]) }).nullable().optional(),
+  prError: z.string().nullable().optional(),
 });
 export const ActivityItem = z.object({
   id: uid, ts: timestamp, taskId: uid.nullable(), text, tone: z.enum(["green", "amber", "red", "blue"]),
@@ -105,6 +119,7 @@ export type ProjectParams = z.infer<typeof ProjectParams>;
 export type TaskParams = z.infer<typeof TaskParams>;
 export type ProjectPhase = z.infer<typeof ProjectPhase>;
 export type ProjectLimits = z.infer<typeof ProjectLimits>;
+export type ConnectGithubRequest = z.infer<typeof ConnectGithubRequest>;
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequest>;
 export type ProjectSummary = z.infer<typeof ProjectSummary>;
 export type ProjectList = z.infer<typeof ProjectList>;
@@ -114,6 +129,8 @@ export type SubmitPlanRequest = z.infer<typeof SubmitPlanRequest>;
 export type ProjectPlan = z.infer<typeof ProjectPlan>;
 export type RunView = z.infer<typeof RunView>;
 export type RunEventView = z.infer<typeof RunEventView>;
+export type RunUsage = z.infer<typeof RunUsage>;
+export type RunSummary = z.infer<typeof RunSummary>;
 export type TaskEvidence = z.infer<typeof TaskEvidence>;
 export type TaskView = z.infer<typeof TaskView>;
 export type ActivityItem = z.infer<typeof ActivityItem>;
@@ -132,3 +149,7 @@ export type ProjectStreamMessage = z.infer<typeof ProjectStreamMessage>;
 
 export const StopRunRequest = z.strictObject({ runId: uid });
 export type StopRunRequest = z.infer<typeof StopRunRequest>;
+
+export const ReassignTaskRequest = z.strictObject({ cli: CliKind, reviewer: CliKind })
+  .refine(task => task.cli !== task.reviewer, { path: ["reviewer"], message: "A CLI cannot review its own work" });
+export type ReassignTaskRequest = z.infer<typeof ReassignTaskRequest>;
