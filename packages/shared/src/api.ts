@@ -43,7 +43,7 @@ export const RunView = z.object({
 });
 export const RunEventView = z.object({ id: uid, runId: uid, ts: timestamp, payload: z.json() });
 export const TaskEvidence = z.object({
-  criteria: z.array(z.object({ text, met: z.boolean().nullable(), proof: z.string().optional() })),
+  criteria: z.array(z.object({ text, met: z.boolean().nullable(), proof: z.string().optional(), fix: z.string().optional() })),
   checks: z.array(z.object({ name: z.enum(["install", "test", "lint", "build"]), ok: z.boolean(), detail: z.string() })),
   files: z.array(z.object({
     path: text, add: z.int().nonnegative(), del: z.int().nonnegative(),

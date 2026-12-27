@@ -28,6 +28,8 @@ export function reviewPrompt(task: { id: string; specId: string; goal: string; a
     JSON.stringify({ specId: task.specId, goal: task.goal, acceptanceCriteria: task.acceptanceCriteria }),
     humanRequirements(changes),
     "In criteria, report each original acceptance criterion by zero-based index with met and short proof of what you checked.",
+    "For every criterion with met false, proof must say exactly what is missing or wrong (file, command or output), and fix must say " +
+      "the concrete change that would make it pass and who can make it: the worker, or a person when it needs access the worker lacks.",
     "Apply human changes to conflicting criteria and evaluate additional requirements in the overall verdict. Omit evidence you cannot confirm.",
     `The host verifier, not the worker, ran these commands on this exact candidate with Node ${process.version}. ` +
       "Accept its results as proof that they ran, even when the worker reports it was not allowed to run them:",

@@ -29,4 +29,6 @@ it("includes constraints, schema, and review evidence in prompts", () => {
   expect(review).toContain("+change");
   expect(review).toContain('{"name":"install","ok":true,"detail":"npm ci: OK"}');
   expect(review).toContain(process.version);
+  expect(parseReview('{"taskId":"one","verdict":"changes_requested","summary":"No","findings":[],"criteria":[{"index":0,"met":false,"fix":"Add a test"}]}', "one")
+    .criteria?.[0]?.fix).toBe("Add a test");
 });

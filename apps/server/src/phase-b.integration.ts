@@ -189,7 +189,7 @@ it.each(["verify-retry", "review", "invalid-review", "unmet-criterion", "exhaust
   }
   if (idea === "unmet-criterion") {
     expect(task.evidence?.review?.pass).toBe(false);
-    expect(task.evidence?.criteria[0]).toMatchObject({ met: false, proof: "Thiếu cờ --help." });
+    expect(task.evidence?.criteria[0]).toMatchObject({ met: false, proof: "Thiếu cờ --help.", fix: "Thêm cờ --help." });
   }
   if (idea === "exhausted") expect(task.evidence?.checks[0]?.detail).toContain("Missing --help flag");
 });

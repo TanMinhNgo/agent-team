@@ -38,7 +38,7 @@ if (codex && prompt.startsWith("Create a dependency-ordered")) {
     send({ type: "item.completed", item: { type: "agent_message", text: task.goal === "invalid-review" ? "approved" : JSON.stringify({
       taskId: task.specId, verdict, summary: verdict === "approved" ? "Đạt yêu cầu." : "Cần cập nhật phần triển khai.",
       findings: verdict === "approved" ? [] : ["Hãy cập nhật tệp của tác vụ."],
-      criteria: task.goal === "unmet-criterion" ? [{ index: 0, met: false, proof: "Thiếu cờ --help." }] :
+      criteria: task.goal === "unmet-criterion" ? [{ index: 0, met: false, proof: "Thiếu cờ --help.", fix: "Thêm cờ --help." }] :
         task.goal === "human-history" ? [{ index: 0, met: true, proof: "Đã chạy npm test." }, { index: 1, met: true }] : undefined,
     }) } });
     send({ type: "turn.completed" });

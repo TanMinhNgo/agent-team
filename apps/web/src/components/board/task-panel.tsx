@@ -196,7 +196,15 @@ export function Criteria({ task }: { task: Task }) {
             className={cn("w-4 shrink-0 font-semibold", c.met === null ? "text-ink-3" : c.met ? "text-st-green-ink" : "text-st-red-ink")}>
             {c.met === null ? "○" : c.met ? "✓" : "✗"}
           </span>
-          <span>{c.text}{c.proof && !shared && <span className="block font-mono text-[12px] text-ink-2">{c.proof}</span>}</span>
+          {c.met === false ? (
+            <div className="min-w-0 flex-1">
+              <p>{c.text}</p>
+              <dl className="mt-1.5 flex flex-col gap-1.5 rounded-xl bg-st-red/5 px-3 py-2 text-[14px] ring-1 ring-st-red/40">
+                <div><dt className="font-semibold text-st-red-ink">Vì sao chưa đạt</dt><dd className="break-words">{c.proof || "Reviewer không nêu lý do. Xem thêm ở phần Review."}</dd></div>
+                {c.fix && <div><dt className="font-semibold">Cần sửa</dt><dd className="break-words">{c.fix}</dd></div>}
+              </dl>
+            </div>
+          ) : <span>{c.text}{c.proof && !shared && <span className="block font-mono text-[12px] text-ink-2">{c.proof}</span>}</span>}
         </li>
       ))}
     </ul>

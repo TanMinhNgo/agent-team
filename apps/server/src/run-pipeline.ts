@@ -207,6 +207,7 @@ export class RunPipeline {
           "If the task asks for a report, your final message is the report. Put optional results in the hand-off directory.",
         JSON.stringify({ id: task.specId, title: task.title, goal: task.goal, criteria: task.acceptanceCriteria,
           constraints: project.constraints, feedback: task.note, review: task.evidence?.review?.comments,
+          unmet: task.evidence?.criteria.filter(criterion => criterion.met === false),
           handoff: ".agent-tasks/" + task.id }),
         humanRequirements(changes),
         ...(lastWork && lastWork.cli !== run.cli ? ["Another agent already worked on this task in this worktree and may have left " +
@@ -257,7 +258,9 @@ export class RunPipeline {
       pass = review.verdict === "approved" && !hasUnmet;
       criteria = criteria.map((criterion, index) => {
         const checked = evidenceByIndex.get(index);
-        return checked?.proof && checked.met !== undefined ? { ...criterion, met: checked.met, proof: checked.proof } : criterion;
+        // An unproven pass stays unrated, but a failure always shows.
+        if (checked?.met === undefined || checked.met && !checked.proof) return criterion;
+        return { ...criterion, met: checked.met, proof: checked.proof, ...(checked.met ? {} : { fix: checked.fix }) };
       });
       note = review.summary.slice(0, 2000);
       findings = review.findings.slice(0, 40).map(text => text.slice(0, 2000));
