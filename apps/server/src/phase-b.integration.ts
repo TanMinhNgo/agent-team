@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ApiErrorResponse, ProjectDetail, ProjectSummary, TaskView } from "@agent-team/shared";
+import { ApiErrorResponse, ProjectDetail, ProjectSummary, SettingsView, StatusView, TaskView } from "@agent-team/shared";
 import { killProcessTree, processIdentity } from "@agent-team/adapters";
 import { eq, inArray } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -62,7 +62,6 @@ beforeAll(async () => {
     "  dev: { cli: claude, reviewer: codex, allowedTools: [Read, Edit, Write] }",
   ].join("\n"));
   await writeFile(join(dir, "config", "rules", "global.md"), "Test instructions");
-  const fake = fileURLToPath(new URL("./fixtures/fake-agent.mjs", import.meta.url));
   for (const key of ["CLAUDE_CLI_PATH", "CODEX_CLI_PATH", "CURSOR_CLI_PATH", "AGY_CLI_PATH"]) vi.stubEnv(key, fake);
   await start();
 });
@@ -232,12 +231,103 @@ it("retries invalid plans once and lets the user request another Lead run", asyn
   await vi.waitFor(async () => expect((await detail(route)).phase).toBe("plan_review"), { timeout: 15_000, interval: 150 });
 });
 
-it("resumes a quota-paused CLI and keeps its work attempt", async () => {
+const fake = fileURLToPath(new URL("./fixtures/fake-agent.mjs", import.meta.url));
+/** Leaves only Claude and Codex installed, so a task reviewed by Codex has nobody else to go to. */
+async function withoutSpareClis(run: () => Promise<void>) {
+  for (const key of ["CURSOR_CLI_PATH", "AGY_CLI_PATH"]) vi.stubEnv(key, join(dir, "missing.mjs"));
+  try {
+    await run();
+  } finally {
+    for (const key of ["CURSOR_CLI_PATH", "AGY_CLI_PATH"]) vi.stubEnv(key, fake);
+  }
+}
+
+/** A CLI stays held after a handover; wait so the next test starts with every CLI free. */
+async function quotaReleased() {
+  await vi.waitFor(async () => {
+    const { queues } = StatusView.parse(await ok(await call("/status")));
+    expect(queues.every(queue => queue.paused === 0)).toBe(true);
+  }, { timeout: 10_000, interval: 100 });
+}
+
+function reassign(route: string, task: TaskView, cli: string, reviewer: string) {
+  return call(route + "/tasks/" + task.id + "/reassign", { cli, reviewer });
+}
+
+it("waits for the same CLI and keeps the attempt when nobody can take over", () => withoutSpareClis(async () => {
   const { route } = await approvedPlan("quota");
   const paused = await waitTask(route, "one", "paused");
   expect(paused.runs[0]?.errorKind).toBe("quota");
   const resumed = await waitTask(route, "one", "awaiting_approval");
-  expect(resumed.attempts).toBe(1);
+  expect(resumed).toMatchObject({ cli: "claude", attempts: 1 });
+  await quotaReleased();
+}));
+
+it("hands work to another CLI on quota and keeps the worktree and attempt", async () => {
+  const { route } = await approvedPlan("handover");
+  const task = await waitTask(route, "one", "awaiting_approval");
+  expect(task).toMatchObject({ cli: "cursor", reviewer: "codex", attempts: 1 });
+  expect(task.runs.filter(run => run.kind === "work").map(run => [run.cli, run.status]))
+    .toEqual([["cursor", "succeeded"], ["claude", "paused"]]);
+  expect(task.evidence?.files.map(file => file.path)).toContain("partial.txt");
+  expect((await detail(route)).feed.some(item => item.text.includes("bàn giao phần thực hiện cho cursor"))).toBe(true);
+  await quotaReleased();
+  expect((await detail(route)).tasks[0]?.status).toBe("awaiting_approval");
+});
+
+it("hands a review to a CLI that never worked on the task", async () => {
+  const { route } = await approvedPlan("handover-review");
+  const task = await waitTask(route, "one", "awaiting_approval");
+  expect(task).toMatchObject({ cli: "claude", reviewer: "cursor", attempts: 1 });
+  expect(task.runs.filter(run => run.kind === "review").map(run => run.cli)).toEqual(["cursor", "codex"]);
+  await quotaReleased();
+});
+
+it("moves a task that is still queued for a CLI without quota", async () => {
+  const limits = SettingsView.parse(await ok(await call("/settings"))).concurrency;
+  const save = (claude: number) => fetch(api + "/settings/concurrency", { method: "PUT",
+    headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ ...limits, claude }) }).then(ok);
+  await save(1);
+  try {
+    const { route } = await approvedPlan("handover-queued");
+    await vi.waitFor(async () => {
+      const work = (await detail(route)).tasks.map(task => task.runs.filter(run => run.kind === "work").map(run => run.cli));
+      expect(work.flat().filter(cli => cli === "claude")).toHaveLength(1);
+      expect(work.every(clis => clis.includes("cursor"))).toBe(true);
+    }, { timeout: 20_000, interval: 150 });
+    await quotaReleased();
+  } finally {
+    await save(limits.claude);
+  }
+});
+
+it("resumes a paused task as soon as a person picks another CLI", () => withoutSpareClis(async () => {
+  const { route } = await approvedPlan("quota");
+  const paused = await waitTask(route, "one", "paused");
+  expect((await reassign(route, paused, "cursor", "claude")).status).toBe(409);
+  const moved = TaskView.parse(await ok(await reassign(route, paused, "cursor", "codex")));
+  expect(moved).toMatchObject({ cli: "cursor", status: "running", attempts: 1 });
+  await waitTask(route, "one", "failed");
+  await quotaReleased();
+}));
+
+it("changes the CLI by hand only while the task is idle and unmerged", async () => {
+  const { route } = await approvedPlan("hang");
+  const running = await vi.waitFor(async () => {
+    const task = (await detail(route)).tasks[0]!;
+    expect(task.runs[0]?.status).toBe("running");
+    return task;
+  }, { timeout: 15_000, interval: 100 });
+  expect((await reassign(route, running, "cursor", "codex")).status).toBe(409);
+  await ok(await call(route + "/tasks/" + running.id + "/stop", { runId: running.runs[0]!.id }));
+  expect((await reassign(route, running, "cursor", "cursor")).status).toBe(400);
+  expect((await reassign(route, running, "codex", "claude")).status).toBe(409);
+  expect(TaskView.parse(await ok(await reassign(route, running, "cursor", "codex")))).toMatchObject({ cli: "cursor", status: "failed" });
+  await ok(await call(route + "/tasks/" + running.id + "/retry", {}));
+  const task = await waitTask(route, "one", "awaiting_approval");
+  expect(task.runs.find(run => run.kind === "work")?.cli).toBe("cursor");
+  await ok(await approve(route, task));
+  expect((await reassign(route, task, "agy", "codex")).status).toBe(409);
 });
 
 it("stops a fake CLI and its child process", async () => {

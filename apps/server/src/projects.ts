@@ -1,8 +1,8 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import {
   Plan, SubmitPlanRequest, TaskStatus,
-  type ActivityItem, type CreateProjectRequest, type EditPlanTaskRequest, type ProjectDetail,
+  type ActivityItem, type CreateProjectRequest, type EditPlanTaskRequest, type ProjectDetail, type ReassignTaskRequest,
   type ProjectPlan, type ProjectSummary, type RunEventView, type RunView, type TaskView,
 } from "@agent-team/shared";
 import { findCycle, getReadyTasks, transition, type TaskEvent } from "@agent-team/core";
@@ -33,6 +33,13 @@ export function nextState(task: TaskRow, event: TaskEvent) {
   } catch {
     throw conflict("Trạng thái hiện tại của tác vụ không hỗ trợ thao tác này.");
   }
+}
+
+/** Which CLI role the task needs next: its worker, its reviewer, or neither while the verifier runs. */
+export function stage({ status, pausedFrom }: Pick<TaskRow, "status" | "pausedFrom">) {
+  const current = status === "paused" ? pausedFrom : status;
+  if (current === "reviewing") return "review";
+  return current === "running" || current === "ready" || current === "changes_requested" ? "work" : undefined;
 }
 
 function summary({ leadNotes: _, createdAt, ...project }: ProjectRow,
@@ -303,6 +310,33 @@ export class ProjectsService {
     if (action === "retry" || action === "approve" || action === "request_changes") await this.execution.tasksReady(id);
     if (action === "resume") await this.execution.taskResumed(id, taskId);
     if (action === "stop") await this.execution.runStopped(id, taskId, input.runId!);
+    return (await this.detail(id)).tasks.find(task => task.id === taskId)!;
+  }
+
+  async reassign(id: string, taskId: string, { cli, reviewer }: ReassignTaskRequest) {
+    await this.db.transaction(async db => {
+      const project = await this.project(db, id, true);
+      if (project.phase !== "running") throw conflict("Dự án chưa bắt đầu.");
+      const [task] = await db.select().from(tasks).where(and(eq(tasks.id, taskId), eq(tasks.projectId, id))).for("update");
+      if (!task) throw notFound("tác vụ");
+      if (task.status === "done") throw conflict("Tác vụ đã được hợp nhất.");
+      if (task.cli === cli && task.reviewer === reviewer) return;
+      const started = await db.select({ cli: runs.cli, kind: runs.kind, status: runs.status }).from(runs)
+        .where(and(eq(runs.taskId, taskId), ne(runs.kind, "verify"), isNotNull(runs.startedAt)));
+      if (started.some(run => run.status === "running")) throw conflict("Hãy dừng lượt chạy hiện tại trước khi đổi CLI.");
+      if (started.some(run => run.kind === "work" && run.cli === reviewer)) {
+        throw conflict(reviewer + " đã từng làm tác vụ này nên không thể đánh giá. Hãy chọn CLI khác.");
+      }
+      const kind = stage(task);
+      const moved = kind === "review" ? task.reviewer !== reviewer : kind === "work" && task.cli !== cli;
+      if (moved) await db.delete(runs).where(and(eq(runs.taskId, taskId), eq(runs.status, "queued")));
+      await db.update(tasks).set({ cli, reviewer,
+        ...(moved && task.status === "paused" && { ...nextState(task, "resume"), note: null }),
+      }).where(eq(tasks.id, taskId));
+      await this.addActivity(db, id, `Đã đổi CLI: ${cli} thực hiện, ${reviewer} đánh giá.`, "blue", taskId);
+    });
+    this.bus.publish({ type: "task.updated", projectId: id, taskId });
+    await this.execution.tasksReady(id);
     return (await this.detail(id)).tasks.find(task => task.id === taskId)!;
   }
 
