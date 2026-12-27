@@ -45,6 +45,15 @@ export const RunView = z.object({
   exitCode: z.int().nullable(), errorKind: z.string().nullable(),
 });
 export const RunEventView = z.object({ id: uid, runId: uid, ts: timestamp, payload: z.json() });
+export const RunParams = z.strictObject({ runId: uid });
+/** Fresh tokens only (cache reads excluded); `costUsd` is null unless the CLI reports it. */
+export const RunUsage = z.object({ input: z.int().nonnegative(), output: z.int().nonnegative(), costUsd: z.number().nonnegative().nullable() });
+export const RunSummary = RunView.extend({
+  kind: z.enum(["work", "review", "verify", "lead"]), projectId: uid, projectName: text,
+  task: z.object({ id: uid, specId: text, title: text }).nullable(), usage: RunUsage.nullable(),
+});
+export const RunList = z.array(RunSummary);
+export const RunEventList = z.array(RunEventView);
 export const TaskEvidence = z.object({
   criteria: z.array(z.object({ text, met: z.boolean().nullable(), proof: z.string().optional(), fix: z.string().optional() })),
   checks: z.array(z.object({ name: z.enum(["install", "test", "lint", "build"]), ok: z.boolean(), detail: z.string() })),
@@ -120,6 +129,8 @@ export type SubmitPlanRequest = z.infer<typeof SubmitPlanRequest>;
 export type ProjectPlan = z.infer<typeof ProjectPlan>;
 export type RunView = z.infer<typeof RunView>;
 export type RunEventView = z.infer<typeof RunEventView>;
+export type RunUsage = z.infer<typeof RunUsage>;
+export type RunSummary = z.infer<typeof RunSummary>;
 export type TaskEvidence = z.infer<typeof TaskEvidence>;
 export type TaskView = z.infer<typeof TaskView>;
 export type ActivityItem = z.infer<typeof ActivityItem>;

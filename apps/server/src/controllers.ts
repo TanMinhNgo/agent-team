@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Sse } from "@nestjs/common";
 import {
   AskLeadRequest, CliConcurrency, ConnectGithubRequest, CreateProjectRequest, EditPlanTaskRequest, ProjectParams, ReassignTaskRequest, RequestChangesRequest,
-  RuleContent, RuleParams, SettingsRoles, StopRunRequest, SubmitPlanRequest, TaskParams,
+  RuleContent, RuleParams, RunParams, SettingsRoles, StopRunRequest, SubmitPlanRequest, TaskParams,
 } from "@agent-team/shared";
 import { emptyBody, parse } from "./http.js";
 import { ProjectsService } from "./projects.js";
@@ -100,6 +100,17 @@ export class ProjectsController {
 
   @Sse(":id/stream")
   stream(@Param() params: unknown) { return this.projects.stream(parse(ProjectParams, params).id); }
+}
+
+@Controller("runs")
+export class RunsController {
+  constructor(@Inject(ProjectsService) private readonly projects: ProjectsService) {}
+
+  @Get()
+  list() { return this.projects.runs(); }
+
+  @Get(":runId/events")
+  events(@Param() params: unknown) { return this.projects.runEvents(parse(RunParams, params).runId); }
 }
 
 @Controller()

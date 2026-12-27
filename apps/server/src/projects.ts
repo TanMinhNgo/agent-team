@@ -1,9 +1,9 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, asc, count, desc, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import {
   Plan, SubmitPlanRequest, TaskStatus,
   type ActivityItem, type ConnectGithubRequest, type CreateProjectRequest, type EditPlanTaskRequest, type ProjectDetail, type ReassignTaskRequest,
-  type ProjectPlan, type ProjectSummary, type RunEventView, type RunView, type TaskView,
+  type ProjectPlan, type ProjectSummary, type RunEventView, type RunSummary, type RunView, type TaskView,
 } from "@agent-team/shared";
 import { findCycle, getReadyTasks, transition, type TaskEvent } from "@agent-team/core";
 import { activity, approvals, events, projects, runs, taskDeps, tasks } from "./db/schema.js";
@@ -11,6 +11,7 @@ import { PHASE_EXECUTION, type PhaseExecutionPort } from "./execution-port.js";
 import { ApiError } from "./http.js";
 import { ProjectEvents } from "./project-events.js";
 import { repoPath } from "./repo-path.js";
+import { runUsage } from "./run-usage.js";
 import type { Database } from "./runtime.js";
 
 export const DB = Symbol("Database");
@@ -40,6 +41,14 @@ export function stage({ status, pausedFrom }: Pick<TaskRow, "status" | "pausedFr
   const current = status === "paused" ? pausedFrom : status;
   if (current === "reviewing") return "review";
   return current === "running" || current === "ready" || current === "changes_requested" ? "work" : undefined;
+}
+
+function runView(run: typeof runs.$inferSelect) {
+  return {
+    id: run.id, cli: run.cli, attempt: run.attempt, status: run.status,
+    startedAt: (run.startedAt ?? run.createdAt).toISOString(), finishedAt: run.finishedAt?.toISOString() ?? null,
+    sessionId: run.sessionId, exitCode: run.exitCode, errorKind: run.errorKind,
+  };
 }
 
 function summary({ leadNotes: _, createdAt, ...project }: ProjectRow,
@@ -114,14 +123,9 @@ export class ProjectsService {
       const views: TaskView[] = members.map(task => {
         const { id, specId, title, goal, role, cli, reviewer, status, attempts, maxAttempts,
           acceptanceCriteria, note, branch, mergedSha, evidence, prNumber, prUrl, prState, prError } = task;
-        const view = (run: typeof runs.$inferSelect) => ({
-          id: run.id, cli: run.cli, attempt: run.attempt, status: run.status,
-          startedAt: (run.startedAt ?? run.createdAt).toISOString(), finishedAt: run.finishedAt?.toISOString() ?? null,
-          sessionId: run.sessionId, exitCode: run.exitCode, errorKind: run.errorKind,
-        });
         const taskRuns = runRows.filter(({ run }) => run.taskId === id);
         const runViews: RunView[] = taskRuns.flatMap(({ run }) =>
-          run.kind === "work" || run.kind === "review" ? [{ ...view(run), kind: run.kind }] : []);
+          run.kind === "work" || run.kind === "review" ? [{ ...runView(run), kind: run.kind }] : []);
         const verifier = taskRuns.find(({ run }) => run.kind === "verify")?.run;
         const eventViews: RunEventView[] = eventRows.filter(row => row.taskId === id).map(({ event }) => ({
           id: event.id, runId: event.runId, ts: event.ts.toISOString(), payload: event.payload as RunEventView["payload"],
@@ -131,7 +135,7 @@ export class ProjectsService {
           dependsOn: deps.filter(dep => dep.taskId === id).map(dep => dep.dependsOnId),
           note, branch, mergedSha, evidence, prError, pr: prNumber && prUrl && prState ? { number: prNumber, url: prUrl, state: prState } : null,
           runs: runViews, events: eventViews,
-          ...(verifier && { verifierRun: view(verifier) }),
+          ...(verifier && { verifierRun: runView(verifier) }),
         };
       });
       return {
@@ -139,6 +143,29 @@ export class ProjectsService {
         feed: feedRows.map(({ projectId: _, ts, ...item }) => ({ ...item, ts: ts.toISOString() })),
       };
     }, { isolationLevel: "repeatable read", accessMode: "read only" });
+  }
+
+  /** Every run of every project, newest first. */
+  // shortcut: returns the latest 500 runs, add paging when the history outgrows that.
+  async runs(): Promise<RunSummary[]> {
+    const rows = await this.db.select({
+      run: runs, project: { id: projects.id, name: projects.name }, task: { id: tasks.id, specId: tasks.specId, title: tasks.title },
+      result: sql<unknown>`(select ${events.payload}->'payload' from ${events} where ${events.runId} = ${runs.id}
+        and ${events.payload}->>'type' = 'result' order by ${events.ts} desc limit 1)`,
+    }).from(runs).leftJoin(tasks, eq(tasks.id, runs.taskId))
+      .innerJoin(projects, sql`${projects.id} = coalesce(${runs.projectId}, ${tasks.projectId})`)
+      .orderBy(desc(runs.createdAt), asc(runs.id)).limit(500);
+    return rows.map(({ run, project, task, result }) => ({
+      ...runView(run), kind: run.kind, projectId: project.id, projectName: project.name, task, usage: runUsage(result),
+    }));
+  }
+
+  async runEvents(runId: string): Promise<RunEventView[]> {
+    const [run] = await this.db.select({ id: runs.id }).from(runs).where(eq(runs.id, runId));
+    if (!run) throw notFound("lượt chạy");
+    const rows = await this.db.select().from(events).where(eq(events.runId, runId))
+      .orderBy(desc(events.ts), asc(events.id)).limit(500);
+    return rows.map(event => ({ ...event, ts: event.ts.toISOString(), payload: event.payload as RunEventView["payload"] }));
   }
 
   async create(input: CreateProjectRequest) {
