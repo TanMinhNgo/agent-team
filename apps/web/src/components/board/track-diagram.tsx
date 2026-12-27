@@ -80,12 +80,12 @@ export function TrackDiagram({ tasks, selectedId, onSelect }: { tasks: Task[]; s
                     <Lamp status={t.status} className="mt-0.5" />
                     <span title={t.title} className="line-clamp-2 min-w-0 text-[14.5px] font-medium leading-tight"><span className="text-ink-2">{t.id}</span> {t.title}</span>
                   </span>
-                  <span className="flex justify-between text-[12.5px] text-ink-2">
-                    <span className="truncate">{t.role}</span><span className="shrink-0">{met}/{t.criteria.length} tiêu chí</span>
+                  <span className="flex justify-between gap-2 text-[12.5px] text-ink-2">
+                    <span className="truncate">{t.role}{t.attempts > 1 && ` · lần ${t.attempts}/${t.maxAttempts}`}</span><span className="shrink-0">{met}/{t.criteria.length} tiêu chí</span>
                   </span>
-                  <span className="flex justify-between text-[13px]">
-                    <span className="font-semibold">{STATUS[t.status].label}</span>
-                    <span>{t.cli}{t.attempts > 1 && `, lần ${t.attempts}/${t.maxAttempts}`}</span>
+                  <span className="flex justify-between gap-2 text-[13px]">
+                    <span className="truncate font-semibold">{STATUS[t.status].label}</span>
+                    <span className="shrink-0">{t.cli}</span>
                   </span>
                 </button>
               </motion.li>

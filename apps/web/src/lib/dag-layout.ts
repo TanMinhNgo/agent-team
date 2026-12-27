@@ -1,6 +1,6 @@
-export const COL_W = 196;
+export const COL_W = 216;
 export const ROW_H = 112;
-export const NODE_W = 170;
+export const NODE_W = 190;
 export const NODE_H = 96;
 
 type Node = { id: string; dependsOn: string[] };
