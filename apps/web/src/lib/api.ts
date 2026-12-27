@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  ApiErrorResponse, ProjectDetail, ProjectList, ProjectStreamMessage, ProjectSummary, SettingsView, StatusView,
+  ApiErrorResponse, ProjectDetail, ProjectList, ProjectStreamMessage, ProjectSummary, RunEventList, RunList, SettingsView, StatusView,
 } from "@agent-team/shared";
 import type {
   CliConcurrency, ConnectGithubRequest, CreateProjectRequest, EditPlanTaskRequest, ReassignTaskRequest, RuleParams, SettingsRoles,
@@ -52,14 +52,17 @@ export const api = {
 const mounted = new Set<() => void>();
 export const refresh = () => mounted.forEach((load) => load());
 
-function useApi<T>(schema: Schema<T>, path: string) {
+const get = async <T,>(schema: Schema<T>, path: string, signal: AbortSignal) => schema.parse(await request(path, { signal }));
+
+/** `fetchData` must keep its identity between renders; a new one means new data. */
+function useLoad<T>(fetchData: (signal: AbortSignal) => Promise<T>) {
   const [state, setState] = useState<{ data?: T; error?: ApiError }>({});
   useEffect(() => {
     let current: AbortController | undefined;
     const load = () => {
       current?.abort();
       const mine = (current = new AbortController());
-      request(path, { signal: mine.signal }).then((body) => schema.parse(body)).then(
+      fetchData(mine.signal).then(
         (data) => { if (!mine.signal.aborted) setState({ data }); },
         // Keep the last good data on screen when a refetch fails.
         (e: unknown) => {
@@ -71,11 +74,17 @@ function useApi<T>(schema: Schema<T>, path: string) {
     mounted.add(load);
     window.addEventListener("focus", load);
     return () => { current?.abort(); mounted.delete(load); window.removeEventListener("focus", load); };
-  }, [schema, path]);
+  }, [fetchData]);
   return state;
 }
+const useApi = <T,>(schema: Schema<T>, path: string) => useLoad(useCallback((signal: AbortSignal) => get(schema, path, signal), [schema, path]));
 
-export const useProjects = () => useApi(ProjectList, "/projects");
+// shortcut: loads every project in full; add an overview endpoint when there are more than a few dozen.
+const loadProjects = async (signal: AbortSignal) =>
+  Promise.all((await get(ProjectList, "/projects", signal)).map((p) => get(ProjectDetail, `/projects/${p.id}`, signal)));
+export const useProjectDetails = () => useLoad(loadProjects);
+export const useRuns = () => useApi(RunList, "/runs");
+export const useRunEvents = (id: string) => useApi(RunEventList, `/runs/${id}/events`);
 export const useStatus = () => useApi(StatusView, "/status");
 export const useSettings = () => useApi(SettingsView, "/settings");
 

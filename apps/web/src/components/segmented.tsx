@@ -24,7 +24,7 @@ export function Segmented<T extends string>({
             aria-selected={on}
             onClick={() => onChange(it.value)}
             className={cn(
-              "relative min-h-8 whitespace-nowrap rounded-[8px] px-3 text-[14px] transition-colors active:scale-[0.97] motion-reduce:active:scale-100",
+              "relative min-h-8 whitespace-nowrap rounded-[8px] px-3 text-[13px] transition-colors active:scale-[0.97] motion-reduce:active:scale-100",
               on ? "font-semibold text-ink" : "text-ink-2 hover:text-ink",
               mono && "font-mono text-[12.5px]",
             )}
@@ -33,7 +33,7 @@ export function Segmented<T extends string>({
               <motion.span
                 layoutId={`seg-${id}`}
                 transition={snappy}
-                className="absolute inset-0 rounded-[8px] bg-white shadow-[0_1px_3px_rgb(0_0_0/0.12),0_0_0_0.5px_rgb(0_0_0/0.04)]"
+                className="absolute inset-0 rounded-[8px] bg-card shadow-[0_1px_3px_rgb(0_0_0/0.12),0_0_0_0.5px_rgb(0_0_0/0.04)]"
               />
             )}
             <span className="relative">

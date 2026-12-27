@@ -26,7 +26,7 @@ export function Sheet({ open, onClose, label, children }: { open: boolean; onClo
     <AnimatePresence>
       {open && (
         <>
-          <motion.div key="scrim" aria-hidden className="fixed inset-0 z-40 bg-black/25" onClick={onClose}
+          <motion.div key="scrim" aria-hidden className="fixed inset-0 z-40 bg-black/40" onClick={onClose}
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} />
           <motion.div
             key="sheet"
@@ -49,9 +49,9 @@ export function Sheet({ open, onClose, label, children }: { open: boolean; onClo
             onDragEnd={(_, info) => { if (info.offset.y > 120 || info.velocity.y > 500) onClose(); }}
           >
             <div className="flex cursor-grab touch-none justify-center pt-2.5 pb-1.5 active:cursor-grabbing" onPointerDown={(e) => controls.start(e)}>
-              <span aria-hidden className="h-[5px] w-10 rounded-full bg-black/20" />
+              <span aria-hidden className="h-[5px] w-10 rounded-full bg-ink/20" />
             </div>
-            <button type="button" onClick={onClose} className="absolute top-2 right-3 min-h-9 rounded-full px-3 text-[15px] font-medium text-st-blue hover:bg-black/5">Xong</button>
+            <button type="button" onClick={onClose} className="absolute top-2 right-3 min-h-9 rounded-full px-3 text-[14px] font-medium text-st-blue hover:bg-ink/5">Xong</button>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
           </motion.div>
         </>

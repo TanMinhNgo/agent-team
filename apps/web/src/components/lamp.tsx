@@ -16,7 +16,7 @@ export function Lamp({ status, className }: { status: TaskStatus; className?: st
 
 export function StatusLabel({ status, className }: { status: TaskStatus; className?: string }) {
   return (
-    <span className={cn("inline-flex items-center gap-2 text-[15px] font-semibold", className)}>
+    <span className={cn("inline-flex items-center gap-2 text-[14px] font-semibold", className)}>
       <Lamp status={status} /> {STATUS[status].label}
     </span>
   );

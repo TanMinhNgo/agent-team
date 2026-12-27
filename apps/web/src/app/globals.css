@@ -4,29 +4,32 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Apple-like system: light grey ground, white cards, system font, accent blue, iOS status colours. */
+/* Colours live in :root and .dark below; utilities read them through these names. */
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-heading: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-sans: var(--font-geist), system-ui, sans-serif;
+  --font-heading: var(--font-geist), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, Consolas, monospace;
 
-  --color-ground: #f5f5f7;
-  --color-fill: #f2f2f7;
-  --color-ink: #1d1d1f;
-  --color-ink-2: #6e6e73;
-  --color-ink-3: #aeaeb2;
-  --color-hair: rgb(60 60 67 / 0.12);
-  --color-code: #1d1d1f;
+  --color-ground: var(--background);
+  --color-fill: var(--muted);
+  --color-ink: var(--foreground);
+  --color-ink-2: var(--muted-foreground);
+  --color-ink-3: var(--ink-3);
+  --color-hair: var(--border);
+  --color-code: #141a2a;
+  --color-pri: var(--pri);
+  --color-pri-soft: var(--accent);
+  --color-pri-ink: var(--accent-foreground);
 
-  /* Lamp = the fill, *-ink = the same hue dark enough for text on white. */
-  --color-st-off: #c7c7cc;
-  --color-st-green: #34c759;
-  --color-st-green-ink: #248a3d;
-  --color-st-amber: #ff9f0a;
-  --color-st-amber-ink: #c93400;
-  --color-st-red: #ff3b30;
-  --color-st-red-ink: #d70015;
-  --color-st-blue: #0071e3;
+  /* Lamp = the fill, *-ink = the same hue readable as text on a card. */
+  --color-st-off: #94a3b8;
+  --color-st-green: #16a34a;
+  --color-st-green-ink: var(--ok);
+  --color-st-amber: #f59e0b;
+  --color-st-amber-ink: var(--wa);
+  --color-st-red: #dc2626;
+  --color-st-red-ink: var(--er);
+  --color-st-blue: var(--pri-link);
 }
 
 @theme inline {
@@ -48,66 +51,137 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
+  --radius-sm: 6px;
+  --radius-md: 8px;
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
 }
 
 :root {
-  --background: #f5f5f7;
-  --foreground: #1d1d1f;
+  --background: #f7f8fc;
+  --foreground: #172033;
   --card: #ffffff;
-  --card-foreground: #1d1d1f;
+  --card-foreground: #172033;
   --popover: #ffffff;
-  --popover-foreground: #1d1d1f;
-  --primary: #0071e3;
+  --popover-foreground: #172033;
+  --primary: #595cee;
   --primary-foreground: #ffffff;
-  --secondary: rgb(118 118 128 / 0.12);
-  --secondary-foreground: #1d1d1f;
-  --muted: #f2f2f7;
-  --muted-foreground: #6e6e73;
-  --accent: rgb(118 118 128 / 0.12);
-  --accent-foreground: #1d1d1f;
-  --destructive: #ff3b30;
-  --border: rgb(60 60 67 / 0.12);
-  --input: rgb(60 60 67 / 0.18);
-  --ring: rgb(0 113 227 / 0.5);
-  --radius: 0.75rem;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #172033;
+  --muted: #f1f5f9;
+  --muted-foreground: #5b697f;
+  --accent: #eef0fe;
+  --accent-foreground: #4338ca;
+  --destructive: #c81e1e;
+  --border: #e5e7eb;
+  --input: #e5e7eb;
+  --ring: #6366f1;
+  --radius: 10px;
+  --ink-3: #7b879c;
+  --pri: #6366f1;
+  --pri-link: #4f46e5;
+  --ok: #15803d;
+  --wa: #b45309;
+  --er: #c81e1e;
+  --dot: #d5dae6;
+  --visor: #1b2340;
+  --shadow-1: 0 1px 2px rgb(23 32 51 / 0.05), 0 2px 8px rgb(23 32 51 / 0.04);
+  --shadow-2: 0 2px 4px rgb(23 32 51 / 0.05), 0 12px 28px rgb(23 32 51 / 0.1);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #10141f;
+  --foreground: #e9edf7;
+  --card: #181d2b;
+  --card-foreground: #e9edf7;
+  --popover: #181d2b;
+  --popover-foreground: #e9edf7;
+  --primary: #5b5eea;
+  --secondary: #212839;
+  --secondary-foreground: #e9edf7;
+  --muted: #212839;
+  --muted-foreground: #a0abc1;
+  --accent: #262a4d;
+  --accent-foreground: #bcc0ff;
+  --destructive: #fb8b8b;
+  --border: #2e3750;
+  --input: #2e3750;
+  --ring: #8184f8;
+  --ink-3: #7f8ba3;
+  --pri: #8184f8;
+  --pri-link: #a5a8ff;
+  --ok: #5fd78f;
+  --wa: #f5b84b;
+  --er: #fb8b8b;
+  --dot: #2c354b;
+  --visor: #0c1020;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-2: 0 2px 4px rgb(0 0 0 / 0.3), 0 12px 28px rgb(0 0 0 / 0.35);
 }
 
 @layer base {
   * { @apply border-border outline-ring/50; }
   html { @apply font-sans; -webkit-font-smoothing: antialiased; }
-  body { @apply bg-background text-foreground; }
+  body { @apply bg-background text-foreground text-[14px]; }
   button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }
-  :focus-visible { outline: 2px solid var(--color-st-blue); outline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
 }
 
 @layer components {
-  /* Glass material for floating chrome: sidebar, sticky bars. */
-  .material {
-    background: rgb(236 236 240 / 0.72);
-    backdrop-filter: blur(24px) saturate(180%);
-    -webkit-backdrop-filter: blur(24px) saturate(180%);
+  .elevated { border: 1px solid var(--border); box-shadow: var(--shadow-1); }
+  .lift { transition: transform 0.18s, box-shadow 0.18s; }
+  .lift:hover { transform: translateY(-2px); box-shadow: var(--shadow-2); }
+  .display { letter-spacing: -0.025em; line-height: 1.15; }
+  .title { letter-spacing: -0.015em; line-height: 1.3; }
+  .dotted-ground { background-image: radial-gradient(var(--dot) 1.2px, transparent 1.4px); background-size: 22px 22px; }
+
+  /* Identity colours: --c fill, --cs soft surface, --ci readable ink. CLI hues pass the colour-blind check in both themes. */
+  .c-claude { --c: #e8590c; } .c-codex { --c: #0ca678; } .c-cursor { --c: #3b82f6; } .c-agy { --c: #d6409f; }
+  .c-indigo { --c: #6366f1; } .c-amber { --c: #f59e0b; } .c-violet { --c: #9b72f8; } .c-green { --c: #16a34a; } .c-red { --c: #dc2626; } .c-slate, .c-verify { --c: #94a3b8; }
+  .c-claude, .c-codex, .c-cursor, .c-agy, .c-indigo, .c-amber, .c-violet, .c-green, .c-red, .c-slate, .c-verify {
+    --cs: color-mix(in oklab, var(--c) 13%, #fff); --ci: color-mix(in oklab, var(--c) 58%, #101628);
   }
-  .material-light {
-    background: rgb(255 255 255 / 0.78);
-    backdrop-filter: blur(20px) saturate(180%);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
+  .dark :is(.c-claude, .c-codex, .c-cursor, .c-agy, .c-indigo, .c-amber, .c-violet, .c-green, .c-red, .c-slate, .c-verify) {
+    --cs: color-mix(in oklab, var(--c) 17%, #181d2b); --ci: color-mix(in oklab, var(--c) 55%, #fff);
   }
-  .elevated { box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 28px rgb(0 0 0 / 0.06); }
-  .display { letter-spacing: -0.022em; line-height: 1.1; }
-  .title { letter-spacing: -0.015em; line-height: 1.15; }
+  .soft { background: var(--cs); color: var(--ci); }
 }
 
-@keyframes lamp-pulse { 50% { box-shadow: 0 0 0 4px rgb(255 159 10 / 0.28); } }
+/* Agent robot: --c tints the body, s-<state> moves it. */
+.bot { position: relative; display: block; flex: none; width: 1em; height: 1em; }
+.bot > svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.bot .fc { fill: var(--c); }
+.bot .fd { fill: color-mix(in oklab, var(--c) 74%, #1b2340); }
+.bot .fl { fill: color-mix(in oklab, var(--c) 42%, #fff); }
+.bot .fv { fill: var(--visor); }
+.bot .sd { fill: none; stroke: color-mix(in oklab, var(--c) 74%, #1b2340); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.bot .ey { fill: #e6f7ff; }
+.bot .es { fill: none; stroke: #e6f7ff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.bot .hd { transform-origin: 48px 74px; }
+.bot .bl { transform-origin: 48px 46px; }
+.bot .fx { position: absolute; right: -0.06em; top: -0.04em; width: 0.36em; height: 0.36em; border-radius: 50% 50% 50% 18%; background: var(--card); color: var(--ci); display: grid; place-items: center; border: 1px solid color-mix(in oklab, var(--c) 30%, var(--border)); }
+.bot .fx svg { width: 0.21em; height: 0.21em; }
+.bot.s-paused > svg { filter: saturate(0.4) opacity(0.8); }
+.bot.mv .hd { animation: b-breathe 3.6s ease-in-out infinite; }
+.bot.mv .bl { animation: b-blink 4.6s infinite; }
+.bot.mv.s-coding .hd { animation: b-type 0.5s ease-in-out infinite alternate; }
+.bot.mv.s-planning .hd { animation: b-tilt 3.4s ease-in-out infinite; }
+.bot.mv:is(.s-coding, .s-planning) .fx { animation: b-float 2s ease-in-out infinite; }
+.bot.mv.s-reviewing .fx { animation: b-scan 2.4s ease-in-out infinite; }
+.bot.mv.s-paused :is(.hd, .bl) { animation: none; }
+@keyframes b-breathe { 50% { transform: translateY(1.4px) scale(1.012, 0.99); } }
+@keyframes b-blink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(0.12); } }
+@keyframes b-type { to { transform: translateY(1.6px); } }
+@keyframes b-float { 50% { transform: translateY(-0.07em); } }
+@keyframes b-tilt { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+@keyframes b-scan { 50% { transform: translate(-0.2em, 0.13em); } }
+
+@keyframes lamp-pulse { 50% { box-shadow: 0 0 0 4px rgb(245 158 11 / 0.28); } }
 .lamp-live { animation: lamp-pulse 1.6s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  .lamp-live { animation: none; }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .material, .material-light { background: #ececf0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .lamp-live, .bot * { animation: none !important; }
+  .lift:hover { transform: none; }
 }

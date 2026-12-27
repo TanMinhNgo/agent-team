@@ -27,10 +27,10 @@ export function AssignCli({ task, project }: { task: Task; project: Project }) {
 
   return (
     <section aria-label="CLI phụ trách">
-      <h3 className="text-[17px] font-semibold">CLI phụ trách</h3>
+      <h3 className="text-[15px] font-semibold">CLI phụ trách</h3>
       <div className="mt-2 grid grid-cols-2 gap-2.5">
         {([["cli", "Làm"], ["reviewer", "Review"]] as const).map(([key, label]) => (
-          <div key={key} className="flex min-w-0 flex-col gap-1 text-[14px]">
+          <div key={key} className="flex min-w-0 flex-col gap-1 text-[13px]">
             <span aria-hidden className="text-ink-2">{label}</span>
             <Pick label={`CLI ${label.toLowerCase()} ${task.id}`} value={next[key]} options={CliKind.options} disabled={running || busy}
               invalid={same && key === "reviewer"} onChange={(v) => setDraft((d) => ({ ...d, [key]: CliKind.parse(v) }))} />
@@ -38,9 +38,9 @@ export function AssignCli({ task, project }: { task: Task; project: Project }) {
         ))}
       </div>
       <div className="mt-2 flex flex-col items-start gap-2" aria-live="polite">
-        {hint && <p className="text-[14px] leading-snug text-ink-2">{hint}</p>}
+        {hint && <p className="text-[13px] leading-snug text-ink-2">{hint}</p>}
         {changed && !running && (
-          <Button className="h-10 rounded-xl px-4 text-[15px]" disabled={busy || same}
+          <Button disabled={busy || same}
             onClick={async () => { if (await run(() => api.reassign(project.id, task.uid, next))) setDraft({}); }}>
             {busy ? "Đang đổi…" : "Đổi CLI"}
           </Button>
