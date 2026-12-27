@@ -3,6 +3,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useState } from "react";
+import { AssignCli } from "@/components/board/assign-cli";
 import { Criteria, EventLog, Review, stuckNote, TaskActions } from "@/components/board/task-panel";
 import { StatusLabel } from "@/components/lamp";
 import { Segmented } from "@/components/segmented";
@@ -53,7 +54,10 @@ function TaskDetail({ project, task }: { project: Project; task: Task }) {
             <p className="mt-1 whitespace-pre-wrap leading-relaxed text-ink-2">{task.goal}</p>
           </details>
         </div>
-        <div className="w-full sm:w-auto sm:max-w-[420px]"><TaskActions key={task.status} task={task} project={project} /></div>
+        <div className="flex w-full flex-col gap-5 sm:w-[340px]">
+          <TaskActions key={task.status} task={task} project={project} />
+          <AssignCli task={task} project={project} />
+        </div>
       </header>
 
       {note && <p className="max-w-[80ch] rounded-xl bg-st-amber/10 px-4 py-3 text-[15px] leading-snug ring-1 ring-st-amber/40">{note}</p>}

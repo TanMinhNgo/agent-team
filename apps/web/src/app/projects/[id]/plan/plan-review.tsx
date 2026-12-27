@@ -7,10 +7,10 @@ import { CliKind, type EditPlanTaskRequest, type StatusView } from "@agent-team/
 import { useState } from "react";
 import { AskLead } from "@/components/ask-lead";
 import { ActionError, LoadState } from "@/components/load-state";
+import { Pick } from "@/components/pick";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { layoutDag } from "@/lib/dag-layout";
@@ -19,15 +19,6 @@ import { spring } from "@/lib/motion";
 import { checkPlan } from "@/lib/plan-checks";
 import { cn } from "@/lib/utils";
 import { toProject, type Project, type Task } from "@/lib/view";
-
-function Pick({ label, value, options, onChange, invalid, disabled }: { label: string; value: string; options: readonly string[]; onChange: (v: string) => void; invalid?: boolean; disabled?: boolean }) {
-  return (
-    <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger aria-label={label} aria-invalid={invalid} className="h-9 w-full rounded-lg bg-white"><SelectValue /></SelectTrigger>
-      <SelectContent>{options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
-    </Select>
-  );
-}
 
 type Draft = Pick<Task, "role" | "goal" | "cli" | "reviewer" | "maxAttempts"> & { criteria: string[] };
 type Row = Omit<Task, "criteria"> & { criteria: string[] };
@@ -160,7 +151,7 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
                   <TableCell className="whitespace-normal">
                     {t.title}
                     {bad && <span className="block text-[13px] text-st-red-ink">CLI làm và CLI review đang trùng nhau</span>}
-                    {!bad && !!q?.paused && <span className="block text-[13px] text-st-amber-ink">{t.cli} đang tạm dừng, task sẽ phải chờ</span>}
+                    {!bad && !!q?.paused && <span className="block text-[13px] text-st-amber-ink">{t.cli} đang hết hạn mức, task có thể được bàn giao cho CLI khác</span>}
                   </TableCell>
                   <TableCell><Pick label={`Vai ${t.id}`} value={t.role} options={roles.includes(t.role) ? roles : [t.role, ...roles]} disabled={approved} onChange={(v) => update(t.uid, { role: v })} /></TableCell>
                   <TableCell><Pick label={`CLI làm ${t.id}`} value={t.cli} options={CliKind.options} disabled={approved} onChange={(v) => update(t.uid, { cli: CliKind.parse(v) })} /></TableCell>

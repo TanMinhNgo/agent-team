@@ -20,7 +20,7 @@ import { TrackDiagram } from "./track-diagram";
 
 const TODO: Partial<Record<TaskStatus, string>> = {
   awaiting_approval: "Kiểm chứng và review đều đạt. Duyệt để merge.",
-  paused: "Đang tạm dừng. Mở task để chạy tiếp.",
+  paused: "Chưa có CLI thay thế. Mở task để đổi CLI hoặc chạy tiếp.",
   failed: "Thất bại. Xem lý do rồi chạy lại.",
 };
 
@@ -97,7 +97,7 @@ function Board({ project, queues }: { project: Project; queues: StatusView["queu
                   ))}
                 </span>
                 <span className={cn("text-[12.5px]", paused ? "text-st-red-ink" : "text-ink-2")}>
-                  {paused ? `${q.paused} lượt đang tạm dừng` : q.waiting ? `${q.waiting} lượt đang chờ` : "Không có lượt chờ"}
+                  {paused ? "Đang hết hạn mức" : q.waiting ? `${q.waiting} lượt đang chờ` : "Không có lượt chờ"}
                 </span>
               </div>
             );

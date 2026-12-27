@@ -4,7 +4,7 @@ import {
   ApiErrorResponse, ProjectDetail, ProjectList, ProjectStreamMessage, ProjectSummary, SettingsView, StatusView,
 } from "@agent-team/shared";
 import type {
-  CliConcurrency, CreateProjectRequest, EditPlanTaskRequest, RuleParams, SettingsRoles,
+  CliConcurrency, CreateProjectRequest, EditPlanTaskRequest, ReassignTaskRequest, RuleParams, SettingsRoles,
 } from "@agent-team/shared";
 import { useCallback, useEffect, useState } from "react";
 
@@ -41,6 +41,7 @@ export const api = {
   askLead: (id: string, note?: string) => send("POST", `/projects/${id}/plan/ask-lead`, note ? { note } : {}),
   task: (id: string, taskId: string, action: "approve" | "request-changes" | "retry" | "resume" | "stop", body?: { note: string } | { runId: string }) =>
     send("POST", `/projects/${id}/tasks/${taskId}/${action}`, body),
+  reassign: (id: string, taskId: string, body: ReassignTaskRequest) => send("POST", `/projects/${id}/tasks/${taskId}/reassign`, body),
   saveRoles: (body: SettingsRoles) => send("PUT", "/settings/roles", body),
   saveConcurrency: (body: CliConcurrency) => send("PUT", "/settings/concurrency", body),
   saveRule: (layer: RuleParams["layer"], content: string) => send("PUT", `/settings/rules/${layer}`, { content }),

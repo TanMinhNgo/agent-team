@@ -14,6 +14,7 @@ import { api, useAction } from "@/lib/api";
 import { clock, took, type LogKind, type LogLine, type Project, type Task } from "@/lib/view";
 import { fade } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import { AssignCli } from "./assign-cli";
 
 type Tab = "overview" | "diff" | "log" | "review";
 
@@ -21,7 +22,7 @@ const EVENT_INK: Record<LogKind, string> = {
   init: "text-[#98989d]", read: "text-[#8fb4ff]", edit: "text-[#f2c45a]", bash: "text-[#7fd6a0]", result: "text-[#7fd6a0]", error: "text-[#ff8a7a]", system: "text-[#c7c7cc]", message: "text-[#f2f2f7]", tool: "text-[#c7b3ff]",
 };
 
-const RUN_STATE = { queued: ["đang chờ", "text-ink-2"], succeeded: ["xong", "text-st-green-ink"], failed: ["lỗi", "text-st-red-ink"], running: ["đang chạy", "text-st-amber-ink"], paused: ["tạm dừng", "text-st-amber-ink"] } as const;
+const RUN_STATE = { queued: ["đang chờ", "text-ink-2"], succeeded: ["xong", "text-st-green-ink"], failed: ["lỗi", "text-st-red-ink"], running: ["đang chạy", "text-st-amber-ink"], paused: ["hết hạn mức", "text-st-amber-ink"] } as const;
 
 /** Everything a person can do to a task in its current state, with the server's refusal shown in place. */
 export function TaskActions({ task, project }: { task: Task; project: Project }) {
@@ -116,6 +117,7 @@ export function TaskPanel({ task, project }: { task: Task; project: Project }) {
                 <dt className="text-ink-2">Số lần</dt><dd>{task.attempts} / tối đa {task.maxAttempts}</dd>
                 {task.mergedSha && (<><dt className="text-ink-2">Commit merge</dt><dd className="font-mono text-[12.5px]">{task.mergedSha.slice(0, 10)}</dd></>)}
               </dl>
+              <AssignCli key={task.uid} task={task} project={project} />
               <section>
                 <h3 className="text-[17px] font-semibold">Tiêu chí nghiệm thu <span className="font-medium text-ink-2">{met}/{task.criteria.length}</span></h3>
                 <Criteria task={task} />
@@ -232,7 +234,7 @@ export function Review({ task }: { task: Task }) {
     <div className="flex flex-col gap-2">
       <p className="flex items-center gap-2 text-[15px]">
         <span className={cn("rounded-lg px-2 py-0.5 font-semibold text-white", r.pass ? "bg-st-green-ink" : "bg-st-red-ink")}>{r.pass ? "Đạt" : "Chưa đạt"}</span>
-        bởi {task.reviewer}
+        bởi {task.runs.findLast((x) => x.kind === "review" && x.status === "succeeded")?.cli ?? task.reviewer}
       </p>
       <ul className="flex flex-col gap-2">
         {r.comments.map((c, i) => (
