@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clock, leadStopped, logLine, took } from "./view";
+import { clock, leadStopped, logLine, logLines, took } from "./view";
 
 const ts = new Date(2026, 0, 2, 9, 5).toISOString();
 
@@ -21,6 +21,20 @@ describe("view helpers", () => {
   it("formats run duration and leaves active runs blank", () => {
     expect(took({ startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:42Z" })).toBe("42 giây");
     expect(took({ startedAt: "2026-01-01T00:00:00Z", finishedAt: null })).toBe("");
+  });
+
+  it("joins an Antigravity answer that was stored in pieces, and nothing else", () => {
+    const run = (id: string, cli: "agy" | "codex") => ({ id, cli, kind: "work" as const, status: "succeeded" as const, attempt: 1, startedAt: ts, finishedAt: ts, sessionId: null, exitCode: 0, errorKind: null });
+    const event = (runId: string, payload: { type: string; text?: string; name?: string }) => ({ id: "e", runId, ts, payload });
+    const say = (runId: string, text: string) => event(runId, { type: "message", text });
+    const lines = logLines([say("a", "check fai"), say("a", "led\n"), say("a", "x"), event("a", { type: "tool", name: "Read" }), say("a", "next"),
+      say("b", "one"), say("b", "two")], [run("a", "agy"), run("b", "codex")]);
+    expect(lines.map((l) => l.text)).toEqual(["check failed\nx", "Read", "next", "one", "two"]);
+  });
+
+  it("shows a result as its answer rather than raw JSON", () => {
+    expect(logLine(ts, { type: "result", payload: { usage: {}, response: "Xong" } }).text).toBe("Xong");
+    expect(logLine(ts, { type: "result", payload: { usage: 1 } }).text).toBe('{"usage":1}');
   });
 
   it.each([

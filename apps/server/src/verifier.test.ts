@@ -30,7 +30,7 @@ it("installs local npm dependencies and runs only scripts defined by the reposit
     await writeFile(join(cwd, "check.cjs"), 'if (!require("local-check")) process.exit(1);');
     const result = await verify(cwd);
     expect(result.ok, result.note).toBe(true);
-    expect(result.checks.map(check => check.name)).toEqual(["test"]);
+    expect(result.checks.map(check => check.name)).toEqual(["install", "test"]);
   } finally {
     await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
   }

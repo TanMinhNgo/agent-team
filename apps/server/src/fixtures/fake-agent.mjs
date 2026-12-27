@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 let prompt = "";
 for await (const chunk of process.stdin) prompt += chunk;
+const agy = process.argv.includes("--input-format");
+if (agy) prompt = JSON.parse(prompt).message.content;
 const codex = process.argv[2] === "exec";
 const claude = process.argv.includes("--strict-mcp-config");
 const resumed = process.argv.includes("--resume") || process.argv.includes("resume");
@@ -49,7 +51,10 @@ if (codex && prompt.startsWith("Create a dependency-ordered")) {
       const { permissions } = JSON.parse(readFileSync(".cursor/cli.json", "utf8"));
       if (!process.argv.includes("ask") || !permissions.deny.includes("Write(**)")) process.exit(1);
     }
-    if (scenario === "invalid" && !prompt.includes('["Use a small plan"]') ||
+    if (scenario === "lead-quota" && !existsSync(".git/lead-quota")) {
+      writeFileSync(".git/lead-quota", "");
+      send({ type: "result", is_error: true, result: "Quota exhausted" });
+    } else if (scenario === "invalid" && !prompt.includes('["Use a small plan"]') ||
       scenario === "plan-retry" && !prompt.includes("failed validation")) {
       claudeResult("missing plan");
     } else {
@@ -81,6 +86,9 @@ if (codex && prompt.startsWith("Create a dependency-ordered")) {
       const value = task.goal === "exhausted" || task.goal === "verify-retry" && !prompt.includes("Missing --help flag")
         ? "FAIL" : "PASS";
       writeFileSync(task.id + ".txt", value);
+      if (agy) for (const text_delta of ["Đã tri", "ển khai", " xong."]) {
+        send({ event: "step_update", step_update: { step_type: "agent_response", text_delta } });
+      }
       claudeResult("Đã triển khai tác vụ.");
     }
   }

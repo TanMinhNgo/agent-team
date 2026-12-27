@@ -129,7 +129,7 @@ export function TaskPanel({ task, project }: { task: Task; project: Project }) {
                     {task.checks.map((c) => (
                       <li key={c.name} className={cn("flex items-baseline gap-2.5 rounded-xl px-3 py-1.5 text-[14px] ring-1", c.ok ? "ring-st-green/40" : "bg-st-red/5 ring-st-red")}>
                         <span className={cn("font-semibold", c.ok ? "text-st-green-ink" : "text-st-red-ink")}>{c.ok ? "✓" : "✗"}</span>
-                        <span className="flex-1 font-mono text-[13px]">npm {c.name === "test" ? "test" : `run ${c.name}`}</span>
+                        <span className="flex-1 font-mono text-[13px]">npm {c.name === "test" || c.name === "install" ? c.name : `run ${c.name}`}</span>
                         <span className="text-ink-2">{c.detail}</span>
                       </li>
                     ))}

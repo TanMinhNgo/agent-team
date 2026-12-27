@@ -107,7 +107,7 @@ function TaskDetail({ project, task }: { project: Project; task: Task }) {
             <h2 className="title mb-2.5 text-[19px] font-semibold">Kiểm chứng <span className="text-[15px] font-medium text-ink-2">chạy thật, không dùng LLM</span></h2>
             {task.checks.length ? (
               <pre className="whitespace-pre-wrap rounded-xl bg-code p-3 font-mono text-[12px] leading-relaxed text-[#f2f2f7]">{task.checks.map((c) =>
-                `$ npm ${c.name === "test" ? "test" : `run ${c.name}`}\n  ${c.ok ? "✓" : "✗"} ${c.detail}`).join("\n")}</pre>
+                `$ npm ${c.name === "test" || c.name === "install" ? c.name : `run ${c.name}`}\n  ${c.ok ? "✓" : "✗"} ${c.detail}`).join("\n")}</pre>
             ) : <p className="text-[15px] text-ink-2">Chưa chạy.</p>}
           </section>
           <section className="elevated rounded-2xl bg-card p-5">

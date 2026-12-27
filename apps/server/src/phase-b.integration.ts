@@ -232,13 +232,13 @@ it("retries invalid plans once and lets the user request another Lead run", asyn
 });
 
 const fake = fileURLToPath(new URL("./fixtures/fake-agent.mjs", import.meta.url));
-/** Leaves only Claude and Codex installed, so a task reviewed by Codex has nobody else to go to. */
-async function withoutSpareClis(run: () => Promise<void>) {
-  for (const key of ["CURSOR_CLI_PATH", "AGY_CLI_PATH"]) vi.stubEnv(key, join(dir, "missing.mjs"));
+/** Without Cursor and Antigravity, a task reviewed by Codex has nobody else to go to. */
+async function withoutSpareClis(run: () => Promise<void>, keys = ["CURSOR_CLI_PATH", "AGY_CLI_PATH"]) {
+  for (const key of keys) vi.stubEnv(key, join(dir, "missing.mjs"));
   try {
     await run();
   } finally {
-    for (const key of ["CURSOR_CLI_PATH", "AGY_CLI_PATH"]) vi.stubEnv(key, fake);
+    for (const key of keys) vi.stubEnv(key, fake);
   }
 }
 
@@ -263,6 +263,26 @@ it("waits for the same CLI and keeps the attempt when nobody can take over", () 
   await quotaReleased();
 }));
 
+async function leadRuns(id: string) {
+  const rows = await db.db.select({ cli: runs.cli, status: runs.status }).from(runs).where(eq(runs.projectId, id)).orderBy(runs.createdAt);
+  return rows.map(run => [run.cli, run.status]);
+}
+
+it("hands planning to another CLI when the Lead runs out of quota", async () => {
+  const { project, route } = await setup("lead-quota");
+  await vi.waitFor(async () => expect((await detail(route)).phase).toBe("plan_review"), { timeout: 20_000, interval: 150 });
+  expect((await detail(route)).leadCli).toBe("codex");
+  expect(await leadRuns(project.id)).toEqual([["claude", "paused"], ["codex", "succeeded"]]);
+  await quotaReleased();
+});
+
+it("restarts the same Lead after the quota wait when it is the only CLI", () => withoutSpareClis(async () => {
+  const { project, route } = await setup("lead-quota");
+  await vi.waitFor(async () => expect((await detail(route)).phase).toBe("plan_review"), { timeout: 20_000, interval: 150 });
+  expect((await detail(route)).leadCli).toBe("claude");
+  expect(await leadRuns(project.id)).toEqual([["claude", "paused"], ["claude", "succeeded"]]);
+}, ["CODEX_CLI_PATH", "CURSOR_CLI_PATH", "AGY_CLI_PATH"]));
+
 it("hands work to another CLI on quota and keeps the worktree and attempt", async () => {
   const { route } = await approvedPlan("handover");
   const task = await waitTask(route, "one", "awaiting_approval");
@@ -274,6 +294,16 @@ it("hands work to another CLI on quota and keeps the worktree and attempt", asyn
   await quotaReleased();
   expect((await detail(route)).tasks[0]?.status).toBe("awaiting_approval");
 });
+
+it("stores a streamed Antigravity answer as one message", () => withoutSpareClis(async () => {
+  const { route } = await approvedPlan("handover");
+  const task = await waitTask(route, "one", "awaiting_approval");
+  expect(task.cli).toBe("agy");
+  const work = task.runs.find(run => run.cli === "agy")!;
+  expect(task.events.filter(event => event.runId === work.id).map(event => event.payload))
+    .toContainEqual({ type: "message", text: "Đã triển khai xong." });
+  await quotaReleased();
+}, ["CURSOR_CLI_PATH"]));
 
 it("hands a review to a CLI that never worked on the task", async () => {
   const { route } = await approvedPlan("handover-review");

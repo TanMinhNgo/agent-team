@@ -25,5 +25,8 @@ it("includes constraints, schema, and review evidence in prompts", () => {
   const lead = leadPrompt({ idea: "Idea", constraints: ["constraint"], limits: { maxParallelTasks: 2 } }, config, "rules", "README");
   expect(lead).toContain("maxParallelTasks");
   expect(lead).toContain("acceptanceCriteria");
-  expect(reviewPrompt({ specId: task.id, ...task }, "+change", "rules")).toContain("+change");
+  const review = reviewPrompt({ specId: task.id, ...task }, "+change", "rules", [], [{ name: "install", ok: true, detail: "npm ci: OK" }]);
+  expect(review).toContain("+change");
+  expect(review).toContain('{"name":"install","ok":true,"detail":"npm ci: OK"}');
+  expect(review).toContain(process.version);
 });

@@ -55,6 +55,8 @@ export async function verify(cwd: string, request: Pick<RunRequest, "signal" | "
     const locked = ["package-lock.json", "npm-shrinkwrap.json"].some(file => existsSync(join(cwd, file)));
     const install = await run([locked ? "ci" : "install", "--ignore-scripts", "--no-audit", "--no-fund",
       ...(!locked ? ["--no-package-lock"] : [])]);
+    checks.push({ name: "install", ok: succeeded(install),
+      detail: `npm ${locked ? "ci" : "install"}: ` + (succeeded(install) ? "Cài đặt thành công." : "Cài đặt thất bại.") });
     if (!succeeded(install)) return { checks, ok: false, note: "Không cài được các phụ thuộc npm. Xem log của lần kiểm tra.",
       failures: [{ command: locked ? "npm ci" : "npm install", output: verificationTail(install.stdout, install.stderr) }] };
   }

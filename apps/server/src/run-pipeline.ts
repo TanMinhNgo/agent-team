@@ -84,6 +84,14 @@ export class RunPipeline {
     const agent = async (request: RunRequest) => {
       let resultText: string | undefined;
       let lastMessage = "";
+      // Antigravity streams its answer a few characters at a time; store each answer as one event.
+      let streamed = "";
+      let answering = false;
+      const flush = async () => {
+        const text = streamed;
+        streamed = "";
+        if (text) await record({ type: "message", text });
+      };
       const stream = this.runners[run.cli].run({ ...request, ...processOptions, agyProfileDir: this.execution.agyProfileDir,
         timeoutMs: request.readOnly ? this.execution.readTimeoutMs : this.execution.workTimeoutMs });
       let outcome: RunOutcome;
@@ -95,6 +103,15 @@ export class RunPipeline {
             break;
           }
           const event = item.value;
+          if (event.type === "message" && run.cli === "agy") {
+            lastMessage = answering ? lastMessage + event.text : event.text;
+            answering = true;
+            streamed += event.text;
+            if (streamed.length >= 2000) await flush();
+            continue;
+          }
+          answering = false;
+          await flush();
           if (event.type === "message") lastMessage = event.text;
           if (run.cli !== "codex") resultText = responseText(event) ?? resultText;
           if (event.type === "error") appendFileSync(log + ".stderr", "\n" + event.message + "\n");
@@ -102,6 +119,7 @@ export class RunPipeline {
         }
       } finally {
         await stream.return({ exitCode: null, errorKind: "stopped" });
+        await flush();
         await pidWrite;
       }
       return { outcome, output: resultText || lastMessage };
@@ -174,7 +192,8 @@ export class RunPipeline {
         .orderBy(desc(runs.createdAt), desc(runs.id)).limit(1);
       const prompt = [
         "Implement this task in the current worktree. Do not stage, commit, change Git configuration, amend instructions, or push.",
-        "Your allowed tools are configured by the host. Put optional results in the hand-off directory.",
+        "Your allowed tools are configured by the host. After you finish, the host runs npm install, test, lint and build itself, " +
+          "so do not report those as blockers when you may not run them. Put optional results in the hand-off directory.",
         JSON.stringify({ id: task.specId, title: task.title, goal: task.goal, criteria: task.acceptanceCriteria,
           constraints: project.constraints, feedback: task.note, review: task.evidence?.review?.comments,
           handoff: ".agent-tasks/" + task.id }),
@@ -210,7 +229,7 @@ export class RunPipeline {
     if (!leadTools || task.cli === run.cli) return failed({ exitCode: null, errorKind: "permissions" });
     if (await this.workspace.head(task) !== task.candidateSha) throw Error("Candidate branch changed after verification");
     const { diff } = await changedFiles(path, project.baseBranch);
-    const { outcome, output } = await agent({ cwd: path, prompt: reviewPrompt(task, diff, ruleText(layers), changes),
+    const { outcome, output } = await agent({ cwd: path, prompt: reviewPrompt(task, diff, ruleText(layers), changes, task.evidence?.checks),
       sessionId, role: "lead", allowedTools: leadTools, readOnly: true });
     if (outcome.errorKind) return failed(outcome);
     let pass = false;

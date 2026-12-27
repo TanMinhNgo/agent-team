@@ -25,6 +25,9 @@ const phase = { work: "running", verify: "verifying", review: "reviewing" } as c
 const active = ["running", "verifying", "reviewing"] as const;
 const schedulable = ["ready", "changes_requested"] as const;
 
+const unavailable = (held: ReadonlySet<CliKind>) =>
+  new Set(CliKind.options.filter(cli => held.has(cli) || !cliInstalled(cli)));
+
 export type ExecutionOptions = {
   worktreeRoot: string;
   agyProfileDir?: string;
@@ -184,15 +187,15 @@ export class Execution implements PhaseExecutionPort {
   }
 
   private async sync() {
-    const [settings, due, runningProjects] = await Promise.all([
+    const [settings, due, openProjects] = await Promise.all([
       this.settings.get(),
       this.db.select().from(runs).where(and(eq(runs.status, "paused"), lte(runs.resumeAt, new Date()))),
-      this.db.select({ id: projects.id }).from(projects).where(eq(projects.phase, "running")),
+      this.db.select({ id: projects.id, phase: projects.phase }).from(projects).where(inArray(projects.phase, ["planning", "running"])),
     ]);
     for (const run of due) await this.resumeQuota(run);
     const quotas = await this.db.select({ cli: runs.cli }).from(runs).where(and(eq(runs.status, "paused"), isNotNull(runs.resumeAt)));
     const held = new Set(quotas.map(row => row.cli));
-    for (const { id } of runningProjects) await this.schedule(id, held);
+    for (const { id, phase } of openProjects) await (phase === "planning" ? this.scheduleLead(id, held) : this.schedule(id, held));
     const queued = await this.db.select().from(runs).where(and(eq(runs.status, "queued"), isNotNull(runs.projectId)));
     await Promise.all(CliKind.options.map(async cli => {
       this.workers.get(cli)!.concurrency = cli === "agy" ? 1 : settings.concurrency[cli];
@@ -208,6 +211,29 @@ export class Execution implements PhaseExecutionPort {
     return this.queues.get(run.kind === "verify" ? "verify" : run.cli);
   }
 
+  /** Restarts a Lead stopped by quota: on another CLI right away, or on its own once the wait is over. */
+  private async scheduleLead(projectId: string, held: ReadonlySet<CliKind>) {
+    const changed = await this.db.transaction(async tx => {
+      const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).for("update");
+      if (project?.phase !== "planning") return false;
+      const [last] = await tx.select().from(runs).where(and(eq(runs.projectId, projectId), eq(runs.kind, "lead")))
+        .orderBy(desc(runs.createdAt), desc(runs.id)).limit(1);
+      if (last?.status !== "paused" && !(last?.status === "queued" && held.has(last.cli))) return false;
+      const cli = held.has(project.leadCli)
+        ? nextCli({ kind: "work", cli: project.leadCli, reviewer: project.leadCli, workers: [], unavailable: unavailable(held) })
+        : project.leadCli;
+      if (!cli) return false;
+      if (last.status === "queued") await tx.delete(runs).where(eq(runs.id, last.id));
+      await tx.update(projects).set({ leadCli: cli }).where(eq(projects.id, projectId));
+      await tx.insert(runs).values({ projectId, cli, kind: "lead" });
+      await tx.insert(activity).values({ projectId, tone: "blue", text: cli === project.leadCli
+        ? `${cli} lập lại kế hoạch sau thời gian chờ hạn mức.`
+        : `${project.leadCli} đã hết hạn mức. Đã bàn giao việc lập kế hoạch cho ${cli}.` });
+      return true;
+    });
+    if (changed) this.publish(projectId);
+  }
+
   /** Moves the task's current stage off a CLI that is out of quota. Returns undefined when nobody can take over. */
   private async handOver(tx: Transaction, task: TaskRow, held: ReadonlySet<CliKind>) {
     const kind = stage(task);
@@ -215,7 +241,7 @@ export class Execution implements PhaseExecutionPort {
     const worked = await tx.selectDistinct({ cli: runs.cli }).from(runs)
       .where(and(eq(runs.taskId, task.id), eq(runs.kind, "work"), isNotNull(runs.startedAt)));
     const cli = nextCli({ kind, cli: task.cli, reviewer: task.reviewer, workers: worked.map(run => run.cli),
-      unavailable: new Set(CliKind.options.filter(option => held.has(option) || !cliInstalled(option))) });
+      unavailable: unavailable(held) });
     if (!cli) return;
     await tx.delete(runs).where(and(eq(runs.taskId, task.id), eq(runs.status, "queued")));
     const [updated] = await tx.update(tasks).set({
@@ -385,7 +411,8 @@ export class Execution implements PhaseExecutionPort {
           ? "Đã hết số lần thử. " + result.note : result.note;
         await tx.update(tasks).set({ ...state, ...result.task, note }).where(eq(tasks.id, task.id));
       }
-      await tx.insert(activity).values({ projectId: project.id, taskId: task?.id, text: result.note,
+      await tx.insert(activity).values({ projectId: project.id, taskId: task?.id,
+        text: quota && !task ? result.note + " Lead sẽ tự chạy lại khi có CLI phù hợp." : result.note,
         tone: quota || result.event === "request_changes" ? "amber" : result.errorKind ? "red" : "green" });
     });
     if (quota) await this.queue(run)?.pause();
