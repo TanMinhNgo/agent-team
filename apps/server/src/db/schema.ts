@@ -23,6 +23,7 @@ export const projects = pgTable("projects", {
   leadCli: cliKind("lead_cli").notNull().default("claude"),
   leadNotes: text("lead_notes").array().notNull().default(sql`ARRAY[]::text[]`),
   constraints: text("constraints").array().notNull().default(sql`ARRAY[]::text[]`),
+  github: text("github"),
   limits: jsonb("limits").$type<ProjectLimits>().notNull().default({ maxParallelTasks: 4 }),
   createdAt: createdAt(),
 });
@@ -40,6 +41,13 @@ export const tasks = pgTable("tasks", {
   branch: text("branch"),
   candidateSha: text("candidate_sha"),
   mergedSha: text("merged_sha"),
+  prNumber: integer("pr_number"),
+  prUrl: text("pr_url"),
+  prState: text("pr_state", { enum: ["open", "closed", "merged"] }),
+  // The last commit pushed to GitHub and the last review run posted there.
+  prSha: text("pr_sha"),
+  prReviewRun: uuid("pr_review_run"),
+  prError: text("pr_error"),
   evidence: jsonb("evidence").$type<TaskEvidence>(),
   acceptanceCriteria: text("acceptance_criteria").array().notNull(),
   status: taskStatus("status").notNull().default("draft"),

@@ -10,6 +10,7 @@ export type Task = {
   criteria: TaskEvidence["criteria"]; checks: TaskEvidence["checks"]; files: TaskEvidence["files"];
   review?: TaskEvidence["review"]; runs: RunView[]; events: LogLine[];
   note: string | null; branch: string | null; mergedSha: string | null;
+  pr?: TaskView["pr"]; prError?: string | null;
 };
 export type Project = Omit<ProjectDetail, "tasks"> & { tasks: Task[] };
 

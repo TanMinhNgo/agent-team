@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useState } from "react";
 import { AssignCli } from "@/components/board/assign-cli";
-import { Criteria, EventLog, Review, stuckNote, TaskActions } from "@/components/board/task-panel";
+import { Criteria, EventLog, PullRequest, Review, stuckNote, TaskActions } from "@/components/board/task-panel";
 import { StatusLabel } from "@/components/lamp";
 import { Segmented } from "@/components/segmented";
 import { Trail } from "@/components/trail";
@@ -55,6 +55,7 @@ function TaskDetail({ project, task }: { project: Project; task: Task }) {
           </details>
         </div>
         <div className="flex w-full flex-col gap-5 sm:w-[340px]">
+          <PullRequest task={task} project={project} />
           <TaskActions key={task.status} task={task} project={project} />
           <AssignCli task={task} project={project} />
         </div>

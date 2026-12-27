@@ -67,6 +67,11 @@ Each task has `max_attempts`; exceeding it → `failed` (needs a human).
 Flow: idea → Lead writes plan.json → validate → ⏸ human approves plan → run tasks with no open deps → Dev → Verifier
 (real test/lint/build, no LLM) → QA → ⏸ human approves → merge → unlock dependents.
 
+A project can be connected to a GitHub repository (`projects.github`, "owner/name"). The host, never an agent, then pushes and opens pull requests
+through the installed `gh` login (`apps/server/src/github.ts`): verified → push `agent/<specId>-<id>` and open or update one PR; each review → a PR comment;
+human approval → merge the PR on GitHub, then fast-forward the local base. `syncGithub()` retries from the DB and finishes tasks whose PR was merged on GitHub.
+The local base must never hold commits GitHub lacks; approval is refused until both agree. Never force-push. Without a repository, merges stay local.
+
 Postgres tables: `projects`, `tasks`, `task_deps(task_id, depends_on_id)` with a no-self-dependency check,
 `runs` (cli, session_id, pid, status, exit_code, log_path, error_kind), `events` (jsonb payload), `artifacts`, `approvals`.
 `pgEnum` for statuses and cli. Indexes `tasks(status, project_id)` and `events(run_id, ts)`. Raw CLI NDJSON goes to files, not the DB.

@@ -24,7 +24,7 @@ export async function git(cwd: string, ...args: string[]) {
   const { stdout } = await exec(file, ["-c", "core.hooksPath=" + (process.platform === "win32" ? "NUL" : "/dev/null"),
     "-c", "core.fsmonitor=false", "-c", "merge.autostash=false",
     "-c", "user.name=Agent Team", "-c", "user.email=agent-team@localhost", ...args],
-  { cwd, env: { ...childEnvironment(), GIT_TERMINAL_PROMPT: "0" }, windowsHide: true, timeout: 60_000,
+  { cwd, env: { ...childEnvironment(), GIT_TERMINAL_PROMPT: "0" }, windowsHide: true, timeout: args.some(arg => arg === "push" || arg === "fetch") ? 300_000 : 60_000,
     maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
   return stdout;
 }
@@ -198,8 +198,13 @@ export class Workspace {
     return (await git(this.path(task), "diff", "--name-only", "-z", "-G^<<<<<<< ", base(repo) + "...HEAD")).split("\0").filter(Boolean);
   }
 
-  async merge(repo: Repo, task: Task, verifiedHead: string, verify: () => Promise<boolean>) {
-    const cwd = this.path(task);
+  /** Whether the commit adds anything to the base branch. */
+  async ahead(repo: Repo, sha: string) {
+    return Number((await git(repo.repoPath, "rev-list", "--count", base(repo) + ".." + sha)).trim()) > 0;
+  }
+
+  /** Finds the checkout of the base branch, if any, and refuses to touch it while it has uncommitted work. */
+  private async baseCheckout(repo: Repo) {
     const branch = base(repo);
     const checkedOut = (await git(repo.repoPath, "worktree", "list", "--porcelain", "-z")).split("\0\0")
       .map(block => block.split("\0")).find(lines => lines.includes("branch " + branch))?.[0]?.slice("worktree ".length);
@@ -209,11 +214,47 @@ export class Workspace {
       }
     };
     await assertClean();
+    return { checkedOut, assertClean };
+  }
+
+  /** Fast-forwards the base branch, including its checkout. */
+  async advance(repo: Repo, sha: string) {
+    const branch = base(repo);
+    const start = (await git(repo.repoPath, "rev-parse", "--verify", branch)).trim();
+    if (start === sha) return;
+    if ((await git(repo.repoPath, "merge-base", start, sha).catch(() => "")).trim() !== start) {
+      throw conflict(`Nhánh ${repo.baseBranch} ở máy có commit chưa có trên GitHub. Hãy đồng bộ hai bên rồi thử lại.`);
+    }
+    const { checkedOut } = await this.baseCheckout(repo);
+    try {
+      if (checkedOut) {
+        if ((await git(checkedOut, "symbolic-ref", "HEAD")).trim() !== branch) throw Error("Base branch changed checkout");
+        await git(checkedOut, "merge", "--ff-only", "--no-overwrite-ignore", sha);
+      } else {
+        await git(repo.repoPath, "update-ref", branch, sha, start);
+      }
+    } catch {
+      throw conflict("Không thể cập nhật nhánh gốc. Hãy kiểm tra trạng thái Git rồi phê duyệt lại.");
+    }
+  }
+
+  /** `land` may merge somewhere else first and returns the commit the local base must move to. */
+  async merge(repo: Repo, task: Task, verifiedHead: string, verify: () => Promise<boolean>,
+    land = async (head: string) => head) {
+    const cwd = this.path(task);
+    const branch = base(repo);
+    const { assertClean } = await this.baseCheckout(repo);
     const start = (await git(repo.repoPath, "rev-parse", "--verify", branch)).trim();
     const head = await this.head(task);
     // The base may already contain this task after a process crash between Git and PostgreSQL.
     if (start === head && head === verifiedHead) return head;
-    if (head !== verifiedHead) throw conflict("Worktree đã thay đổi sau lần duyệt. Hãy yêu cầu kiểm tra lại.");
+    if (head !== verifiedHead) {
+      // An earlier approval may have merged and verified the base here before landing failed.
+      const [first, second] = (await git(cwd, "log", "-1", "--format=%P")).trim().split(" ");
+      if (first !== verifiedHead || !second || await this.ahead(repo, second)) {
+        throw conflict("Worktree đã thay đổi sau lần duyệt. Hãy yêu cầu kiểm tra lại.");
+      }
+    }
     const protectedPaths = [...reserved.map(name => ":(icase)" + name), dependencies];
     if ((await git(cwd, "log", "--format=%H", "--full-history", start + ".." + head, "--", ...protectedPaths)).trim()) {
       throw conflict("Lịch sử tác vụ chứa tệp hướng dẫn, bàn giao hoặc cấu hình cục bộ. Hãy kiểm tra worktree.");
@@ -246,17 +287,9 @@ export class Workspace {
     if ((await git(repo.repoPath, "rev-parse", "--verify", branch)).trim() !== start) {
       throw conflict("Nhánh gốc vừa thay đổi. Hãy phê duyệt lại.");
     }
-    try {
-      if (checkedOut) {
-        if ((await git(checkedOut, "symbolic-ref", "HEAD")).trim() !== branch) throw Error("Base branch changed checkout");
-        await git(checkedOut, "merge", "--ff-only", "--no-overwrite-ignore", merged);
-      } else {
-        await git(repo.repoPath, "update-ref", branch, merged, start);
-      }
-    } catch {
-      throw conflict("Không thể cập nhật nhánh gốc. Hãy kiểm tra trạng thái Git rồi phê duyệt lại.");
-    }
-    return merged;
+    const landed = await land(merged);
+    await this.advance(repo, landed);
+    return landed;
   }
 
   async remove(repo: Repo, task: Task) {

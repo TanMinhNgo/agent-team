@@ -4,7 +4,7 @@ import {
   ApiErrorResponse, ProjectDetail, ProjectList, ProjectStreamMessage, ProjectSummary, SettingsView, StatusView,
 } from "@agent-team/shared";
 import type {
-  CliConcurrency, CreateProjectRequest, EditPlanTaskRequest, ReassignTaskRequest, RuleParams, SettingsRoles,
+  CliConcurrency, ConnectGithubRequest, CreateProjectRequest, EditPlanTaskRequest, ReassignTaskRequest, RuleParams, SettingsRoles,
 } from "@agent-team/shared";
 import { useCallback, useEffect, useState } from "react";
 
@@ -36,6 +36,7 @@ const send = (method: "POST" | "PUT" | "PATCH", path: string, body: unknown = {}
 
 export const api = {
   createProject: async (body: CreateProjectRequest) => ProjectSummary.parse(await send("POST", "/projects", body)),
+  connectGithub: (id: string, body: ConnectGithubRequest) => send("POST", `/projects/${id}/github`, body),
   editTask: (id: string, taskId: string, body: EditPlanTaskRequest) => send("PATCH", `/projects/${id}/plan/tasks/${taskId}`, body),
   approvePlan: (id: string) => send("POST", `/projects/${id}/plan/approve`),
   askLead: (id: string, note?: string) => send("POST", `/projects/${id}/plan/ask-lead`, note ? { note } : {}),

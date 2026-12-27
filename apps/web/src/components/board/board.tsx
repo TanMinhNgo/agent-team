@@ -13,6 +13,7 @@ import { clock, leadStopped, toProject, type Project } from "@/lib/view";
 import { spring } from "@/lib/motion";
 import { STATUS, SUMMARY_ORDER, TONE } from "@/lib/status";
 import { cn } from "@/lib/utils";
+import { ConnectGithub } from "./connect-github";
 import { TaskPanel } from "./task-panel";
 import { Sheet } from "@/components/sheet";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -46,6 +47,7 @@ function Board({ project, queues }: { project: Project; queues: StatusView["queu
   const wide = useMediaQuery("(min-width: 1280px)");
   const [selectedId, setSelectedId] = useState<string | null>(project.tasks.find((t) => t.status === "awaiting_approval")?.id ?? null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const select = (id: string) => { setSelectedId(id); setSheetOpen(true); };
   const selected = project.tasks.find((t) => t.id === selectedId);
   const counts = SUMMARY_ORDER.map((s) => ({ s, n: project.tasks.filter((t) => t.status === s).length })).filter((c) => c.n);
@@ -63,8 +65,13 @@ function Board({ project, queues }: { project: Project; queues: StatusView["queu
             <dt className="text-ink-2">Nhánh gốc</dt><dd className="font-mono text-[13px]">{project.baseBranch}</dd>
             <dt className="text-ink-2">Tạo lúc</dt><dd>{clock(project.createdAt)}</dd>
             <dt className="text-ink-2">Lead</dt><dd>{project.leadCli}</dd>
+            <dt className="text-ink-2">GitHub</dt><dd>{project.github
+              ? <a className="text-st-blue hover:underline" href={`https://github.com/${project.github}/pulls`} target="_blank" rel="noreferrer">{project.github}</a>
+              : <button type="button" className="text-st-blue hover:underline" aria-expanded={connecting} onClick={() => setConnecting((v) => !v)}>Kết nối repo</button>}</dd>
           </dl>
         </header>
+
+        {connecting && !project.github && <ConnectGithub projectId={project.id} onDone={() => setConnecting(false)} />}
 
         {counts.length > 0 && <section aria-label="Tiến độ" className="flex flex-col gap-2">
           <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-black/5">

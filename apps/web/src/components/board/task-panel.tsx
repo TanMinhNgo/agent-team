@@ -24,6 +24,24 @@ const EVENT_INK: Record<LogKind, string> = {
 
 const RUN_STATE = { queued: ["đang chờ", "text-ink-2"], succeeded: ["xong", "text-st-green-ink"], failed: ["lỗi", "text-st-red-ink"], running: ["đang chạy", "text-st-amber-ink"], paused: ["hết hạn mức", "text-st-amber-ink"] } as const;
 
+const PR_STATE = { open: ["đang mở", "text-st-green-ink"], closed: ["đã đóng", "text-st-red-ink"], merged: ["đã merge", "text-st-blue"] } as const;
+
+/** The task's pull request, or why it is missing. Shows nothing for a project without GitHub. */
+export function PullRequest({ task, project }: { task: Task; project: Project }) {
+  if (!project.github || (!task.pr && !task.prError)) return null;
+  return (
+    <div className="flex w-full flex-col gap-1.5 text-[15px]">
+      {task.pr && (
+        <p>
+          <a className="font-semibold text-st-blue hover:underline" href={task.pr.url} target="_blank" rel="noreferrer">Pull request #{task.pr.number}</a>{" "}
+          <span className={cn("font-semibold", PR_STATE[task.pr.state][1])}>{PR_STATE[task.pr.state][0]}</span>
+        </p>
+      )}
+      {task.prError && <p className="rounded-xl bg-st-amber/10 px-3 py-2 leading-snug ring-1 ring-st-amber/40">{task.prError}<span className="block text-ink-2">App sẽ tự thử lại.</span></p>}
+    </div>
+  );
+}
+
 /** Everything a person can do to a task in its current state, with the server's refusal shown in place. */
 export function TaskActions({ task, project }: { task: Task; project: Project }) {
   const { busy, error, run } = useAction();
@@ -49,7 +67,7 @@ export function TaskActions({ task, project }: { task: Task; project: Project })
         )}
         {!asking && (
           <div className="flex flex-wrap gap-2">
-            <Button className={big} disabled={busy} title={`Merge vào ${project.baseBranch}`} onClick={() => act("approve")}>{busy ? "Đang merge…" : "Duyệt và merge"}</Button>
+            <Button className={big} disabled={busy} title={project.github ? `Merge pull request vào ${project.baseBranch} trên GitHub` : `Merge vào ${project.baseBranch}`} onClick={() => act("approve")}>{busy ? "Đang merge…" : "Duyệt và merge"}</Button>
             <Button variant="outline" className={big} disabled={busy} onClick={() => setAsking(true)}>Yêu cầu sửa</Button>
           </div>
         )}
@@ -117,6 +135,7 @@ export function TaskPanel({ task, project }: { task: Task; project: Project }) {
                 <dt className="text-ink-2">Số lần</dt><dd>{task.attempts} / tối đa {task.maxAttempts}</dd>
                 {task.mergedSha && (<><dt className="text-ink-2">Commit merge</dt><dd className="font-mono text-[12.5px]">{task.mergedSha.slice(0, 10)}</dd></>)}
               </dl>
+              <PullRequest task={task} project={project} />
               <AssignCli key={task.uid} task={task} project={project} />
               <section>
                 <h3 className="text-[17px] font-semibold">Tiêu chí nghiệm thu <span className="font-medium text-ink-2">{met}/{task.criteria.length}</span></h3>

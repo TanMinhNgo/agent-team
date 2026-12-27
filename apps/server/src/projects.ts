@@ -2,7 +2,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { and, asc, count, desc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import {
   Plan, SubmitPlanRequest, TaskStatus,
-  type ActivityItem, type CreateProjectRequest, type EditPlanTaskRequest, type ProjectDetail, type ReassignTaskRequest,
+  type ActivityItem, type ConnectGithubRequest, type CreateProjectRequest, type EditPlanTaskRequest, type ProjectDetail, type ReassignTaskRequest,
   type ProjectPlan, type ProjectSummary, type RunEventView, type RunView, type TaskView,
 } from "@agent-team/shared";
 import { findCycle, getReadyTasks, transition, type TaskEvent } from "@agent-team/core";
@@ -113,7 +113,7 @@ export class ProjectsService {
       const totals = members.map(task => ({ status: task.status, total: 1 }));
       const views: TaskView[] = members.map(task => {
         const { id, specId, title, goal, role, cli, reviewer, status, attempts, maxAttempts,
-          acceptanceCriteria, note, branch, mergedSha, evidence } = task;
+          acceptanceCriteria, note, branch, mergedSha, evidence, prNumber, prUrl, prState, prError } = task;
         const view = (run: typeof runs.$inferSelect) => ({
           id: run.id, cli: run.cli, attempt: run.attempt, status: run.status,
           startedAt: (run.startedAt ?? run.createdAt).toISOString(), finishedAt: run.finishedAt?.toISOString() ?? null,
@@ -129,7 +129,8 @@ export class ProjectsService {
         return {
           id, specId, title, goal, role, cli, reviewer, status, attempts, maxAttempts, acceptanceCriteria,
           dependsOn: deps.filter(dep => dep.taskId === id).map(dep => dep.dependsOnId),
-          note, branch, mergedSha, evidence, runs: runViews, events: eventViews,
+          note, branch, mergedSha, evidence, prError, pr: prNumber && prUrl && prState ? { number: prNumber, url: prUrl, state: prState } : null,
+          runs: runViews, events: eventViews,
           ...(verifier && { verifierRun: view(verifier) }),
         };
       });
@@ -142,13 +143,33 @@ export class ProjectsService {
 
   async create(input: CreateProjectRequest) {
     const resolved = await repoPath(input);
+    const github = input.github && await this.connect({ ...input, repoPath: resolved }, input.github);
     const row = await this.db.transaction(async db => {
-      const [project] = await db.insert(projects).values({ ...input, repoPath: resolved }).returning();
+      const [project] = await db.insert(projects).values({ ...input, repoPath: resolved, github }).returning();
       await this.addActivity(db, project!.id, "Đã tạo dự án. Đang chờ Lead lập kế hoạch.");
       await this.execution.askLead(project!.id, db);
       return project!;
     });
     return summary(row, []);
+  }
+
+  private connect(project: Pick<ProjectRow, "repoPath" | "repoMode" | "baseBranch">, request: ConnectGithubRequest) {
+    if (!this.execution.connectGithub) throw conflict("Máy chủ này chưa hỗ trợ kết nối GitHub.");
+    return this.execution.connectGithub(project, request);
+  }
+
+  async connectGithub(id: string, request: ConnectGithubRequest) {
+    await this.db.transaction(async db => {
+      const project = await this.project(db, id, true);
+      const [open] = await db.select({ id: tasks.id }).from(tasks)
+        .where(and(eq(tasks.projectId, id), isNotNull(tasks.prNumber), ne(tasks.status, "done"))).limit(1);
+      if (open) throw conflict("Dự án còn pull request chưa merge nên chưa thể đổi repo GitHub.");
+      const github = await this.connect(project, request);
+      await db.update(projects).set({ github }).where(eq(projects.id, id));
+      await this.addActivity(db, id, `Đã kết nối GitHub ${github} và đẩy nhánh ${project.baseBranch} lên.`, "green");
+    });
+    this.bus.publish({ type: "project.updated", projectId: id });
+    return this.detail(id);
   }
 
   async plan(id: string) {
@@ -268,7 +289,7 @@ export class ProjectsService {
           (last.errorKind === "process" || last.errorKind === "timeout")) event = "retry_review";
       }
       const state = nextState(task, event);
-      const mergedSha = action === "approve" && this.execution.merge ? await this.execution.merge(project, task) : undefined;
+      const landed = action === "approve" && this.execution.merge ? await this.execution.merge(project, task) : undefined;
       if (action === "stop") {
         const [run] = await db.update(runs).set({ status: "failed", finishedAt: new Date(), errorKind: "stopped" })
           .where(and(eq(runs.taskId, taskId), eq(runs.id, input.runId!), inArray(runs.status, ["queued", "running"])))
@@ -283,7 +304,7 @@ export class ProjectsService {
           .where(eq(runs.id, run.id));
       }
       const note = action === "request_changes" ? input.note : action === "retry" ? null : undefined;
-      await db.update(tasks).set({ ...state, note, mergedSha }).where(eq(tasks.id, taskId));
+      await db.update(tasks).set({ ...state, note, ...landed }).where(eq(tasks.id, taskId));
       if (action === "approve" || action === "request_changes") {
         await db.insert(approvals).values({ projectId: id, taskId, decision: action, actor: "local-user", note });
       }
@@ -302,7 +323,7 @@ export class ProjectsService {
       };
       const tones = { approve: "green", request_changes: "amber", retry: "blue", resume: "blue", stop: "red" } as const;
       await this.addActivity(db, id, input.note ? messages[action] + " " + input.note : messages[action], tones[action], taskId);
-      if (mergedSha) merged = { project, task };
+      if (landed) merged = { project, task };
       return others;
     });
     if (merged) await this.execution.merged?.(merged.project, merged.task);

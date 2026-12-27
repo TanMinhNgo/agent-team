@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Sse } from "@nestjs/common";
 import {
-  AskLeadRequest, CliConcurrency, CreateProjectRequest, EditPlanTaskRequest, ProjectParams, ReassignTaskRequest, RequestChangesRequest,
+  AskLeadRequest, CliConcurrency, ConnectGithubRequest, CreateProjectRequest, EditPlanTaskRequest, ProjectParams, ReassignTaskRequest, RequestChangesRequest,
   RuleContent, RuleParams, SettingsRoles, StopRunRequest, SubmitPlanRequest, TaskParams,
 } from "@agent-team/shared";
 import { emptyBody, parse } from "./http.js";
@@ -19,6 +19,12 @@ export class ProjectsController {
 
   @Get(":id")
   detail(@Param() params: unknown) { return this.projects.detail(parse(ProjectParams, params).id); }
+
+  @Post(":id/github")
+  @HttpCode(200)
+  github(@Param() params: unknown, @Body() body: unknown) {
+    return this.projects.connectGithub(parse(ProjectParams, params).id, parse(ConnectGithubRequest, body));
+  }
 
   @Get(":id/plan")
   plan(@Param() params: unknown) { return this.projects.plan(parse(ProjectParams, params).id); }

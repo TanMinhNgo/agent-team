@@ -4,8 +4,10 @@ import { motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { CliKind, type CreateProjectRequest } from "@agent-team/shared";
 import { useState } from "react";
+import { GithubFields } from "@/components/github-fields";
 import { ActionError } from "@/components/load-state";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -64,6 +66,8 @@ const legend = "title text-[19px] font-semibold";
 export function NewProjectForm() {
   const [mode, setMode] = useState<(typeof MODES)[number]["id"]>("existing");
   const [lead, setLead] = useState<CliKind>();
+  const [useGithub, setUseGithub] = useState(false);
+  const [github, setGithub] = useState({ create: true, repo: "" });
   const router = useRouter();
   const { busy, error, run } = useAction();
   const { data: settings } = useSettings();
@@ -77,6 +81,7 @@ export function NewProjectForm() {
       name: field("name"), idea: field("idea"), repoPath: field("repoPath"), repoMode: mode, baseBranch: field("baseBranch"), leadCli,
       constraints: field("constraints").split("\n").map((l) => l.trim()).filter(Boolean),
       limits: { maxParallelTasks: Number(field("maxParallelTasks")) },
+      ...(useGithub && { github: { ...github, repo: github.repo.trim() } }),
     };
     await run(async () => { const project = await api.createProject(body); router.push(`/projects/${project.id}`); });
   }
@@ -109,7 +114,12 @@ export function NewProjectForm() {
             <Field id="np-path" label={m.path}><Input id="np-path" name="repoPath" required maxLength={4096} spellCheck={false} placeholder={m.placeholder} className="h-11 rounded-xl font-mono text-[13.5px]" /></Field>
             <Field id="np-base" label="Nhánh gốc"><Input id="np-base" name="baseBranch" required maxLength={255} spellCheck={false} defaultValue="main" className="h-11 rounded-xl font-mono text-[13.5px]" /></Field>
           </div>
-          <p className="text-[14px] text-ink-2">Mỗi task làm trên thư mục và nhánh riêng, chỉ merge về nhánh gốc khi bạn duyệt. Không tự push lên đâu cả.</p>
+          <p className="text-[14px] text-ink-2">Mỗi task làm trên thư mục và nhánh riêng, chỉ merge về nhánh gốc khi bạn duyệt. {useGithub ? "Code được đẩy lên repo GitHub bên dưới." : "Không tự push lên đâu cả."}</p>
+          <div className="flex items-center gap-2.5">
+            <Checkbox id="np-github" checked={useGithub} onCheckedChange={(v) => setUseGithub(v === true)} />
+            <Label htmlFor="np-github" className="text-[15px] font-semibold">Kết nối GitHub và làm việc qua pull request</Label>
+          </div>
+          {useGithub && <GithubFields value={github} onChange={setGithub} />}
         </fieldset>
 
         <fieldset className={box}>

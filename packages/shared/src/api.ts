@@ -9,13 +9,16 @@ export const ProjectParams = z.strictObject({ id: uid });
 export const TaskParams = ProjectParams.extend({ taskId: uid });
 export const ProjectPhase = z.enum(["planning", "plan_review", "running"]);
 export const ProjectLimits = z.strictObject({ maxParallelTasks: z.int().min(1).max(32).default(4) });
+/** `repo` is "owner/name", a github.com URL, or a bare name in the signed-in account. `create` makes a private repository. */
+export const ConnectGithubRequest = z.strictObject({ repo: text.max(200), create: z.boolean() });
 export const CreateProjectRequest = z.strictObject({
   name: text.max(200), idea: text.max(20000), constraints: z.array(text.max(4000)).max(50).default([]),
   repoPath: text.max(4096), repoMode: z.enum(["new", "existing"]),
   baseBranch: text.max(255).default("main"), leadCli: CliKind.default("claude"),
-  limits: ProjectLimits.default({ maxParallelTasks: 4 }),
+  limits: ProjectLimits.default({ maxParallelTasks: 4 }), github: ConnectGithubRequest.optional(),
 });
 export const ProjectSummary = CreateProjectRequest.extend({
+  github: z.string().nullable().optional(),
   id: uid, phase: ProjectPhase, createdAt: timestamp, counts: z.record(TaskStatus, z.int().nonnegative()),
 });
 export const ProjectList = z.array(ProjectSummary);
@@ -62,6 +65,8 @@ export const TaskView = z.object({
   mergedSha: z.string().nullable(), runs: z.array(RunView), events: z.array(RunEventView),
   verifierRun: RunView.omit({ kind: true }).optional(),
   evidence: TaskEvidence.nullable(),
+  pr: z.object({ number: z.int().positive(), url: z.url(), state: z.enum(["open", "closed", "merged"]) }).nullable().optional(),
+  prError: z.string().nullable().optional(),
 });
 export const ActivityItem = z.object({
   id: uid, ts: timestamp, taskId: uid.nullable(), text, tone: z.enum(["green", "amber", "red", "blue"]),
@@ -105,6 +110,7 @@ export type ProjectParams = z.infer<typeof ProjectParams>;
 export type TaskParams = z.infer<typeof TaskParams>;
 export type ProjectPhase = z.infer<typeof ProjectPhase>;
 export type ProjectLimits = z.infer<typeof ProjectLimits>;
+export type ConnectGithubRequest = z.infer<typeof ConnectGithubRequest>;
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequest>;
 export type ProjectSummary = z.infer<typeof ProjectSummary>;
 export type ProjectList = z.infer<typeof ProjectList>;

@@ -35,6 +35,7 @@ The backend is available at `http://127.0.0.1:4000/api`. The schemas and matchin
 | GET | `/projects` | `EmptyRequest` | 200 `ProjectList` | |
 | POST | `/projects` | `CreateProjectRequest` | 201 `ProjectSummary` | `INVALID_REPO_PATH` |
 | GET | `/projects/:id` | `EmptyRequest` | 200 `ProjectDetail` | `NOT_FOUND` |
+| POST | `/projects/:id/github` | `ConnectGithubRequest` | 200 `ProjectDetail` | `NOT_FOUND`, `CONFLICT` |
 | GET | `/projects/:id/plan` | `EmptyRequest` | 200 `ProjectPlan` | `NOT_FOUND` |
 | POST | `/projects/:id/plan` | `SubmitPlanRequest` | 201 `ProjectPlan` | `NOT_FOUND`, `CONFLICT`, `INVALID_PLAN` |
 | PATCH | `/projects/:id/plan/tasks/:taskId` | `EditPlanTaskRequest` | 200 `ProjectPlan` | `NOT_FOUND`, `CONFLICT`, `INVALID_PLAN` |
@@ -61,6 +62,7 @@ Path parameters use `ProjectParams`, `TaskParams` or `RuleParams` as appropriate
 - Use `TaskView.id` (UUID) for task URLs, task detail dependencies and feed links. Use `TaskView.specId` for display labels and to match `ProjectPlan.tasks[].id`. Dependencies in the plan payload reference its own spec IDs. Pass the selected `RunView.id` in the stop body.
 - Render timestamps from ISO UTC strings. Task detail includes the latest 100 run events across the project, the latest 100 activity items and optional checks, files and review evidence. CLI queue counts in `/status` come from recorded runs. Postgres and Redis health are reported independently.
 - EventSource uses its default `message` handler. Parse each JSON frame with `ProjectStreamMessage`. The frames carry `connected` with `projectId`, `heartbeat` with `ts` every 15 seconds, `project.updated` with `projectId`, or `task.updated` with `projectId` and `taskId`. Refetch the current project when connecting or receiving an update. Refetch the plan too if its screen is open. The in-process stream delivers invalidation messages without replay.
+- `CreateProjectRequest.github` and `POST /projects/:id/github` connect a repository and push the base branch. `create: true` makes a private one. `ProjectSummary.github` holds "owner/name". `TaskView.pr` is the task's pull request; `TaskView.prError` says why the last sync with GitHub failed, and the server retries every 30 seconds. All four fields are optional.
 - Settings writes replace one validated file at a time. Roles live in `config/roles.yaml`, concurrency in `config/concurrency.yaml`, and rule text in `config/rules/{global,role,project}.md`.
 - CLI execution, verifier work, merge and queue scheduling attach to the Phase B execution port. In Phase A, task approval records the decision and updates the task and dependency states.
 

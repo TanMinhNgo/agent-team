@@ -2,14 +2,15 @@ import { appendFileSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Queue, Worker, createNodeRedisClient } from "bullmq";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or } from "drizzle-orm";
-import { CliKind } from "@agent-team/shared";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { CliKind, type ConnectGithubRequest } from "@agent-team/shared";
 import { nextCli } from "@agent-team/core";
 import { cliInstalled, killProcessTree, processIdentity, type AgentRunner } from "@agent-team/adapters";
 import type { PoolClient } from "pg";
 import { createClient } from "redis";
 import { activity, projects, runs, tasks } from "./db/schema.js";
 import type { PhaseExecutionPort, Transaction } from "./execution-port.js";
+import * as github from "./github.js";
 import { ApiError } from "./http.js";
 import { nextState, stage, type ProjectsService } from "./projects.js";
 import { RunPipeline, type ProjectRow, type RunRow, type StageResult, type TaskRow } from "./run-pipeline.js";
@@ -37,6 +38,7 @@ export type ExecutionOptions = {
   prefix: string;
   pollMs?: number;
   quotaMs?: number;
+  githubMs?: number;
   runners?: Readonly<Record<CliKind, AgentRunner>>;
 };
 
@@ -50,6 +52,9 @@ export class Execution implements PhaseExecutionPort {
   private settings!: SettingsService;
   private projectsService!: ProjectsService;
   private syncing?: Promise<void>;
+  private publishing?: Promise<void>;
+  /** Tasks not to ask GitHub about before this time: after an error, or between two checks for a merge. */
+  private readonly githubWait = new Map<string, number>();
   private timer?: NodeJS.Timeout;
   private closing = false;
   private readonly shutdownSignal = new AbortController();
@@ -103,7 +108,7 @@ export class Execution implements PhaseExecutionPort {
       this.queues.set(name, queue);
       this.workers.set(name, worker);
     }
-    this.timer = setInterval(() => this.kick(), this.options.pollMs ?? 1000);
+    this.timer = setInterval(() => { this.kick(); this.kickGithub(); }, this.options.pollMs ?? 1000);
     this.timer.unref();
     this.kick();
   }
@@ -117,6 +122,7 @@ export class Execution implements PhaseExecutionPort {
     try {
       await Promise.all([...this.workers.values()].map(worker => worker.close()));
       await this.syncing;
+      await this.publishing;
       await Promise.all([...this.queues.values()].map(queue => queue.close()));
       if (this.lease) await this.recover();
     } finally {
@@ -153,14 +159,92 @@ export class Execution implements PhaseExecutionPort {
 
   async merge(project: ProjectRow, task: TaskRow) {
     if (!task.candidateSha) throw new ApiError(409, "CONFLICT", "Tác vụ chưa có commit đã được kiểm tra.");
-    const { path } = await this.pipeline.workspace.open(project, task);
+    const { workspace } = this.pipeline;
+    const { path } = await workspace.open(project, task);
+    const check = async () => (await verify(path, { signal: this.shutdownSignal.signal })).ok;
+    const repo = project.github;
     try {
-      return await this.pipeline.workspace.merge(project, task, task.candidateSha, async () =>
-        (await verify(path, { signal: this.shutdownSignal.signal })).ok);
+      if (!repo) return { mergedSha: await workspace.merge(project, task, task.candidateSha, check) };
+      await github.pullBase(workspace, project, repo);
+      const pull = task.prNumber ? await github.pull(repo, task.prNumber) : undefined;
+      // Merged on GitHub, or by an approval that stopped before it was stored.
+      if (pull?.merged && pull.merge_commit_sha && (pull.head.sha === task.candidateSha || !await workspace.ahead(project, task.candidateSha))) {
+        return { mergedSha: pull.merge_commit_sha, prState: "merged" as const, prError: null };
+      }
+      // A report-only task has nothing to put in a pull request.
+      if (!await workspace.ahead(project, task.candidateSha)) return { mergedSha: task.candidateSha, prError: null };
+      let published: Awaited<ReturnType<typeof github.publish>> | undefined;
+      const mergedSha = await workspace.merge(project, task, task.candidateSha, check, async head => {
+        published = await github.publish(project, repo, task, head);
+        const sha = await github.mergePull(repo, published.prNumber, head);
+        await github.fetchBase(project, repo);
+        return sha;
+      });
+      return { ...published, mergedSha, prState: "merged" as const };
     } catch (error) {
       if (error instanceof ApiError) throw error;
       console.error("Merge failed", error);
       throw new ApiError(409, "CONFLICT", "Không thể hợp nhất. Hãy kiểm tra worktree và trạng thái nhánh gốc.");
+    }
+  }
+
+  connectGithub(project: Pick<ProjectRow, "repoPath" | "repoMode" | "baseBranch">, request: ConnectGithubRequest) {
+    return github.connect(this.pipeline.workspace, project, request);
+  }
+
+  private kickGithub() {
+    if (this.closing || this.publishing) return;
+    this.publishing = this.syncGithub().catch(error => this.reportError("GitHub", error))
+      .finally(() => { this.publishing = undefined; });
+  }
+
+  /** Brings GitHub in line with the database, so a lost connection or a restart only delays it. */
+  private async syncGithub() {
+    // Read with the task in one statement, so the run always belongs to the evidence.
+    const reviewed = this.db.select({ id: runs.id }).from(runs).where(and(eq(runs.taskId, tasks.id), eq(runs.kind, "review"),
+      or(eq(runs.status, "succeeded"), eq(runs.errorKind, "invalid_review")))).orderBy(desc(runs.createdAt), desc(runs.id)).limit(1);
+    const rows = await this.db.select({ project: projects, task: tasks, reviewRun: sql<string | null>`(${reviewed})` }).from(tasks).innerJoin(projects, eq(projects.id, tasks.projectId))
+      .where(and(isNotNull(projects.github), eq(projects.phase, "running"), isNotNull(tasks.candidateSha), ne(tasks.status, "done")));
+    for (const { project, task, reviewRun } of rows) {
+      if (this.closing) return;
+      const sha = task.candidateSha!;
+      const repo = project.github!;
+      const verified = task.status === "reviewing" || task.status === "awaiting_approval" || !!task.evidence?.review;
+      if (!verified || (this.githubWait.get(task.id) ?? 0) > Date.now()) continue;
+      const pause = () => this.githubWait.set(task.id, Date.now() + (this.options.githubMs ?? 30_000));
+      const save = async (values: Partial<TaskRow>) => {
+        await this.db.update(tasks).set(values).where(and(eq(tasks.id, task.id), eq(tasks.candidateSha, sha), ne(tasks.status, "done")));
+        this.publish(project.id, task.id);
+      };
+      try {
+        let number = task.prNumber;
+        if (task.prSha !== sha) {
+          const published = await this.pipeline.workspace.ahead(project, sha) ? await github.publish(project, repo, task, sha) : { prNumber: null };
+          number = published.prNumber;
+          await save({ ...published, prSha: sha });
+        }
+        if (!number) continue;
+        if (task.evidence?.review && reviewRun && task.prReviewRun !== reviewRun) {
+          await github.review(repo, number, github.reviewBody(task.evidence, task.reviewer));
+          await save({ prReviewRun: reviewRun, prError: null });
+        }
+        if (task.status !== "awaiting_approval") continue;
+        pause();
+        const pull = await github.pull(repo, number);
+        const prState = pull.merged ? "merged" as const : pull.state;
+        if (prState !== task.prState) await save({ prState });
+        if (pull.merged) {
+          await this.projectsService.act(project.id, task.id, "approve");
+          await this.db.insert(activity).values({ projectId: project.id, taskId: task.id, tone: "green",
+            text: `Pull request #${number} đã được merge trên GitHub.` });
+          this.publish(project.id, task.id);
+        } else if (task.prError) await save({ prError: null });
+      } catch (error) {
+        pause();
+        const prError = error instanceof ApiError ? error.message : "Không thể đồng bộ với GitHub. Xem log của server.";
+        if (!(error instanceof ApiError)) console.error("GitHub sync failed", task.id, error);
+        if (prError !== task.prError) await save({ prError });
+      }
     }
   }
 
