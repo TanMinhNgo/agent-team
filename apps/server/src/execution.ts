@@ -271,6 +271,8 @@ export class Execution implements PhaseExecutionPort {
   }
 
   private async sync() {
+    // A run whose result could not be stored (database down at that moment) would otherwise stay "running" until a restart.
+    await this.recover();
     const [settings, due, openProjects] = await Promise.all([
       this.settings.get(),
       this.db.select().from(runs).where(and(eq(runs.status, "paused"), lte(runs.resumeAt, new Date()))),
@@ -397,6 +399,7 @@ export class Execution implements PhaseExecutionPort {
   private async recover() {
     const orphaned = await this.db.select().from(runs).where(and(eq(runs.status, "running"), isNotNull(runs.projectId)));
     for (const run of orphaned) {
+      if (this.running.has(run.id)) continue;
       const log = join(this.options.logs, run.id + ".ndjson");
       if (run.pid && run.logPath === log) {
         const source = await readFile(log + ".pid", "utf8").catch(() => "");
@@ -420,6 +423,7 @@ export class Execution implements PhaseExecutionPort {
           text: run.kind === "lead" ? "Lượt lập kế hoạch bị gián đoạn. Bạn có thể yêu cầu Lead lập lại kế hoạch." :
             "Đã khôi phục tác vụ bị gián đoạn. Worktree được giữ lại." });
       });
+      this.publish(run.projectId!, run.taskId ?? undefined);
     }
   }
 

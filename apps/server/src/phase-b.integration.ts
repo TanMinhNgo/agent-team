@@ -456,6 +456,18 @@ it("finishes a task whose pull request was merged on GitHub", async () => {
   expect(await localBase()).toBe(await remoteBase());
 });
 
+it("recovers a run whose result was never stored, without a restart", async () => {
+  const { route, project } = await approvedPlan("dependent");
+  const one = await waitTask(route, "one", "awaiting_approval");
+  const lostId = randomUUID();
+  await db.db.transaction(async tx => {
+    await tx.insert(runs).values({ id: lostId, projectId: project.id, taskId: one.id, kind: "work", cli: "claude", status: "running" });
+    await tx.update(tasks).set({ status: "running" }).where(eq(tasks.id, one.id));
+  });
+  const recovered = await waitTask(route, "one", "awaiting_approval");
+  expect(recovered.runs.find(item => item.id === lostId)?.errorKind).toBe("interrupted");
+});
+
 it("recovers a persisted orphan run on boot and retains the task worktree", async () => {
   const { route, project } = await approvedPlan("dependent");
   const one = await waitTask(route, "one", "awaiting_approval");
