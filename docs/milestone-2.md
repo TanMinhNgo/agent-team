@@ -75,7 +75,7 @@ Run `npm run infra:up`, `npm run db:migrate` and `npm run dev:server` from the r
 - `TaskView.verifierRun` is optional. Its run ID can be passed to the existing stop endpoint while the verifier is queued or running. The existing `runs` array keeps the work and review entries.
 - Claude uses a tool allowlist. Codex uses its OS sandbox with networking disabled and receives shell command restrictions in its prompt. Cursor uses a generated worktree policy and enters ask mode for read-only runs. Antigravity uses sandboxed accept-edits or read-only plan mode.
 - Antigravity uses one persistent profile per server. Set `AGY_PROFILE_DIR` to override the `agy-profile` directory under the worktree root. Keep separate profiles for concurrent server instances. Each server runs one Antigravity job at a time.
-- Set `AGENT_WORK_TIMEOUT_MS` or `AGENT_READ_TIMEOUT_MS` to override the default 30-minute work and 10-minute Lead/review timeouts. The verifier has its own timeout.
+- Set `AGENT_WORK_TIMEOUT_MS` or `AGENT_READ_TIMEOUT_MS` to override the default 30-minute work and 10-minute Lead/review timeouts. The verifier has its own 15-minute timeout.
 
 ## Phase C: end-to-end result (2026-12-26)
 

@@ -5,6 +5,8 @@ import { stripVTControlCharacters } from "node:util";
 import { childEnvironment, runCliProcess, type RunRequest } from "@agent-team/adapters";
 import type { TaskEvidence } from "@agent-team/shared";
 
+/** Shared by install, test, lint and build. */
+const TIMEOUT_MS = 900_000;
 const scriptNames = ["test", "lint", "build"] as const;
 type Manifest = { scripts?: Record<string, string>; dependencies?: object; devDependencies?: object;
   optionalDependencies?: object; workspaces?: unknown; packageManager?: string };
@@ -19,7 +21,7 @@ export function verificationTail(stdout: Buffer, stderr: Buffer, limit = 4000) {
   return out.slice(-stdoutBudget) + "\n" + err.slice(-stderrBudget);
 }
 
-export async function verify(cwd: string, request: Pick<RunRequest, "signal" | "onPid" | "onOutput"> = {}) {
+export async function verify(cwd: string, request: Pick<RunRequest, "signal" | "onPid" | "onOutput" | "env"> = {}, installOnly = false) {
   const checks: TaskEvidence["checks"] = [];
   const failures: { command: string; output: string }[] = [];
   const source = await readFile(join(cwd, "package.json"), "utf8").catch((error: NodeJS.ErrnoException) => {
@@ -34,7 +36,7 @@ export async function verify(cwd: string, request: Pick<RunRequest, "signal" | "
     return { checks, ok: false, note: "Không thể đọc package.json hợp lệ." };
   }
   const scripts = scriptNames.filter(name => typeof manifest.scripts?.[name] === "string" && manifest.scripts[name].trim());
-  if (!scripts.length) return { checks, ok: true };
+  if (!scripts.length && !installOnly) return { checks, ok: true };
   if (manifest.packageManager && !manifest.packageManager.startsWith("npm@")) {
     return { checks, ok: false, note: "Trình kiểm tra hỗ trợ các dự án dùng npm." };
   }
@@ -43,9 +45,9 @@ export async function verify(cwd: string, request: Pick<RunRequest, "signal" | "
     join(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"), "/usr/share/nodejs/npm/bin/npm-cli.js"]
     .find(path => path && isAbsolute(path) && path.endsWith("npm-cli.js") && existsSync(path));
   if (!npm) return { checks, ok: false, note: "Không tìm thấy npm-cli.js để chạy kiểm tra." };
-  const signal = request.signal ? AbortSignal.any([request.signal, AbortSignal.timeout(300_000)]) : AbortSignal.timeout(300_000);
+  const signal = request.signal ? AbortSignal.any([request.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
   const run = (args: string[]) => runCliProcess(process.execPath, [npm, ...args], {
-    cwd, env: childEnvironment(), input: "", timeoutMs: 300_000, terminal: false, signal,
+    cwd, env: { ...childEnvironment(), ...request.env }, input: "", timeoutMs: TIMEOUT_MS, terminal: false, signal,
     onPid: request.onPid, onChunk: request.onOutput,
   });
   const succeeded = (result: Awaited<ReturnType<typeof run>>) =>
@@ -60,6 +62,7 @@ export async function verify(cwd: string, request: Pick<RunRequest, "signal" | "
     if (!succeeded(install)) return { checks, ok: false, note: "Không cài được các phụ thuộc npm. Xem log của lần kiểm tra.",
       failures: [{ command: locked ? "npm ci" : "npm install", output: verificationTail(install.stdout, install.stderr) }] };
   }
+  if (installOnly) return { checks, ok: true };
   for (const name of scripts) {
     const result = await run(["run", name]);
     const ok = succeeded(result);

@@ -168,6 +168,36 @@ export class Workspace {
     return this.head(task);
   }
 
+  /** Merges with both sides kept in the append-only files that every task edits. */
+  private async mergeInto(cwd: string, ...args: string[]) {
+    const attributes = join(this.root, "merge.gitattributes");
+    await writeFile(attributes, "CONTACT.md merge=union\n.gitignore merge=union\n");
+    await git(cwd, "-c", "core.attributesFile=" + attributes, "merge", "--no-ff", "--no-overwrite-ignore", ...args);
+  }
+
+  /** Brings the base branch into the task branch. Conflicts are committed with their markers for the worker to resolve. */
+  async update(repo: Repo, task: Task) {
+    const cwd = this.path(task);
+    const start = (await git(cwd, "rev-parse", "--verify", base(repo))).trim();
+    const dirty = (await git(cwd, "status", "--porcelain", "--", ".", ...excluded)).trim();
+    if (!dirty && (await git(cwd, "merge-base", start, "HEAD")).trim() !== start) {
+      try {
+        await this.mergeInto(cwd, "--no-edit", start);
+      } catch (error) {
+        if (!(await git(cwd, "diff", "--name-only", "--diff-filter=U")).trim()) {
+          await git(cwd, "merge", "--abort").catch(() => {});
+          throw error;
+        }
+        await git(cwd, "commit", "--all", "--no-edit");
+      }
+    }
+    return this.conflicts(repo, task);
+  }
+
+  async conflicts(repo: Repo, task: Task) {
+    return (await git(this.path(task), "diff", "--name-only", "-z", "-G^<<<<<<< ", base(repo) + "...HEAD")).split("\0").filter(Boolean);
+  }
+
   async merge(repo: Repo, task: Task, verifiedHead: string, verify: () => Promise<boolean>) {
     const cwd = this.path(task);
     const branch = base(repo);
@@ -194,7 +224,7 @@ export class Workspace {
     const ancestor = (await git(cwd, "merge-base", start, head)).trim();
     if (ancestor !== start) {
       try {
-        await git(cwd, "merge", "--no-commit", "--no-ff", "--no-overwrite-ignore", start);
+        await this.mergeInto(cwd, "--no-commit", start);
       } catch {
         await git(cwd, "merge", "--abort").catch(() => {});
         throw conflict("Xung đột với nhánh gốc. Hãy yêu cầu sửa tác vụ trước khi phê duyệt lại.");
@@ -235,6 +265,10 @@ export class Workspace {
     await writeFile(excludes, "/.agent-tasks/\nnode_modules/\n", { flag: "wx" });
     try {
       await git(repo.repoPath, "-c", "core.excludesFile=" + excludes, "worktree", "remove", cwd);
+    } catch (error) {
+      // Git on Windows unregisters the worktree, then fails on npm workspace links whose target it already deleted.
+      if (await entry(join(cwd, ".git"))) throw error;
+      await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
     } finally {
       await rm(excludes, { force: true });
     }

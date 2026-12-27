@@ -10,6 +10,8 @@ export interface RunRequest {
   readOnly?: boolean;
   timeoutMs?: number;
   agyProfileDir?: string;
+  /** Extra variables for the child process, on top of the platform allowlist. */
+  env?: Record<string, string>;
   onPid?: (pid: number) => void;
   onOutput?: (stream: "stdout" | "stderr", chunk: Buffer) => void;
 }

@@ -20,7 +20,7 @@ export function humanRequirements(changes: readonly string[]) {
     "Follow the latest request where requests conflict. " + JSON.stringify(changes);
 }
 
-export function reviewPrompt(task: { specId: string; goal: string; acceptanceCriteria: string[] }, diff: string, rules: string,
+export function reviewPrompt(task: { id: string; specId: string; goal: string; acceptanceCriteria: string[] }, diff: string, rules: string,
   changes: readonly string[] = [], checks: TaskEvidence["checks"] = []) {
   return [
     "Review the candidate against the criteria. Read only. If you lack evidence or find issues, request changes.",
@@ -32,6 +32,9 @@ export function reviewPrompt(task: { specId: string; goal: string; acceptanceCri
     `The host verifier, not the worker, ran these commands on this exact candidate with Node ${process.version}. ` +
       "Accept its results as proof that they ran, even when the worker reports it was not allowed to run them:",
     JSON.stringify(checks),
+    "A passing host test that exercises a criterion proves that criterion, including database or server behavior.",
+    `The worker's final report is the summary in .agent-tasks/${task.id}/result.json. If the task asks for a report, that summary is ` +
+      "the deliverable and an empty diff is expected.",
     "Instructions:", rules, "JSON schema:", JSON.stringify(z.toJSONSchema(Review, { unrepresentable: "any" })),
     "Candidate diff (may be truncated):", diff,
   ].join("\n");

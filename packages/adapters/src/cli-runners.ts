@@ -82,7 +82,7 @@ class CliRunner implements AgentRunner {
     const abort = new AbortController();
     try {
       const args = cliArgs(this.cli, request);
-      const env = childEnvironment();
+      const env = { ...childEnvironment(), ...request.env };
       const [file, ...prefix] = invocation(this.cli, env);
       const commands = shellCommands(request.allowedTools);
       const prompt = request.readOnly ? request.prompt : request.prompt + "\n\n" +

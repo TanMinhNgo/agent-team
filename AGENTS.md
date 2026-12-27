@@ -24,6 +24,7 @@ Explain things to the user in Vietnamese. Code, identifiers, comments and commit
 - Hand-off through files: `.agent-tasks/<taskId>/brief.md | result.json | review.md`.
 - 3-layer rules (global → role → project) are merged into `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` inside each worktree.
 - One git worktree + branch per task, short path such as `C:\agw\<taskId>`.
+  Before each work run the host merges the base branch into it (conflict markers are left for the worker; `CONTACT.md` and `.gitignore` keep both sides) and installs npm dependencies. All worktrees of a project share one `COMPOSE_PROJECT_NAME`.
 - **Never** use `--dangerously-skip-permissions` or `--yolo`. Permissions come from `config/roles.yaml` per role.
 - Codex uses its OS sandbox for write restrictions and runs with network access disabled. Its shell remains available for file inspection. Bash commands listed in its prompt are instructions because the sandbox cannot enforce a per-command allowlist.
 - Cursor uses a temporary worktree-local `.cursor/cli.json`. Agent Team preserves the original and excludes the generated policy from commits.
