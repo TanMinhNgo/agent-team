@@ -59,6 +59,8 @@ config/roles.yaml role → cli, reviewer cli, allowed tools
 ## Domain
 Task states: `draft → ready → running → verifying → reviewing → awaiting_approval → done`;
 side branches `changes_requested → running`, `blocked` (waiting for deps), `paused` (CLI out of quota), `failed`.
+When a CLI runs out of quota, the scheduler hands its paused, queued and starting tasks to another installed CLI (`nextCli` in `packages/core`),
+keeping the worktree and attempt. A CLI that worked on a task never reviews it. With no candidate the task stays `paused` until the quota wait ends.
 Each task has `max_attempts`; exceeding it → `failed` (needs a human).
 
 Flow: idea → Lead writes plan.json → validate → ⏸ human approves plan → run tasks with no open deps → Dev → Verifier

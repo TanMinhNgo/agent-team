@@ -16,7 +16,7 @@ The screens in `apps/web` define the data. Read `apps/web/src/lib/mock.ts` for t
 
 - Projects: list with status counts; detail with tasks, deps, runs, latest events; create (name, idea, constraints, repo path, new or existing repo, base branch, lead CLI, limits).
 - Plan: read, edit while under review (role, CLI, reviewer, goal, criteria, max attempts), approve, ask the Lead again. Approval is refused if the plan is invalid.
-- Task actions: approve merge, request changes (note), retry a failed task, resume a paused task, stop a run. All go through `transition()` in `packages/core`.
+- Task actions: approve merge, request changes (note), retry a failed task, resume a paused task, stop a run, change the worker or reviewer CLI. All go through `transition()` in `packages/core`.
 - Settings: roles (`config/roles.yaml`), concurrency per CLI, three rule layers.
 - Status: queues per CLI, Postgres and Redis health.
 - `GET /api/projects/:id/stream`: SSE that tells the page what changed.
@@ -44,6 +44,7 @@ The backend is available at `http://127.0.0.1:4000/api`. The schemas and matchin
 | POST | `/projects/:id/tasks/:taskId/request-changes` | `RequestChangesRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
 | POST | `/projects/:id/tasks/:taskId/retry` | `EmptyRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
 | POST | `/projects/:id/tasks/:taskId/resume` | `EmptyRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
+| POST | `/projects/:id/tasks/:taskId/reassign` | `ReassignTaskRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
 | POST | `/projects/:id/tasks/:taskId/stop` | `StopRunRequest` | 200 `TaskView` | `NOT_FOUND`, `CONFLICT` |
 | GET | `/projects/:id/stream` | `EmptyRequest` | 200 SSE `ProjectStreamMessage` | `NOT_FOUND` |
 | GET | `/settings` | `EmptyRequest` | 200 `SettingsView` | |
@@ -92,4 +93,4 @@ All four CLIs have now done real work, and Claude, Codex and Cursor have done re
 
 Bugs found and fixed: runs marked failed after a recovered network error, reviewers not seeing change requests, verifier errors missing from the next attempt, merged worktrees kept because of extra hand-off notes, and a board that said the Lead was planning after it had stopped.
 
-Not covered by a real run: quota exhaustion with automatic resume, two CLIs working at the same time, merge conflicts, and Antigravity as a reviewer. Quota resume and merge conflicts are covered by integration tests with fake CLIs.
+Not covered by a real run: quota exhaustion with handover to another CLI or automatic resume, two CLIs working at the same time, merge conflicts, and Antigravity as a reviewer. Quota handover, quota resume and merge conflicts are covered by integration tests with fake CLIs.
