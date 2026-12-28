@@ -163,7 +163,7 @@ function TaskList({ tasks, onSelect }: { tasks: Task[]; onSelect: (id: string) =
 
 function Board({ project, queues }: { project: Project; queues: StatusView["queues"] }) {
   const wide = useMediaQuery("(min-width: 1280px)");
-  const [picked, setView] = useState<View>("board");
+  const [picked, setPicked] = useState<View>("board");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [cli, setCli] = useState(ANY);
@@ -179,7 +179,7 @@ function Board({ project, queues }: { project: Project; queues: StatusView["queu
       <div className="min-w-0">
         {hasTasks && (
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-b bg-card px-4 py-2.5">
-            <Segmented label="Kiểu xem" value={view} onChange={setView} className="max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none]"
+            <Segmented label="Kiểu xem" value={view} onChange={setPicked} className="max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none]"
               items={VIEWS.map(([value, label, Icon]) => ({ value, label: <span className="flex items-center gap-1.5"><Icon aria-hidden className="size-3.5" />{label}</span> }))} />
             {view !== "overview" && view !== "graph" && (
               <div className="flex gap-2 max-sm:w-full">

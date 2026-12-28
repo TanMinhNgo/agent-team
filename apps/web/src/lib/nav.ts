@@ -4,7 +4,7 @@ export type NavItem = { href: string; label: string; icon: typeof House; on: (pa
 
 /** The board belongs to one project: the open one, else the newest. */
 export function navItems(path: string, firstProjectId?: string) {
-  const board = `/projects/${path.match(/^\/projects\/(?!new)([^/]+)/)?.[1] ?? firstProjectId ?? "new"}`;
+  const board = `/projects/${/^\/projects\/(?!new)([^/]+)/.exec(path)?.[1] ?? firstProjectId ?? "new"}`;
   const item = (href: string, label: string, icon: NavItem["icon"], on: NavItem["on"] = (p) => p.startsWith(href)): NavItem => ({ href, label, icon, on });
   return {
     home: item("/", "Trang chủ", House, (p) => p === "/"),

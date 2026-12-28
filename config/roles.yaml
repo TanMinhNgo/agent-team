@@ -1,23 +1,46 @@
-# Role -> which CLI does the work, which CLI reviews it (must differ), and tool permissions.
-# Never use --dangerously-skip-permissions / --yolo; permissions are granted per role here.
 roles:
   lead:
     cli: claude
     reviewer: codex
-    allowedTools: [Read, Grep, Glob]
+    allowedTools:
+      - Read
+      - Grep
+      - Glob
   dev-be:
     cli: codex
     reviewer: claude
-    allowedTools: [Read, Edit, Write, "Bash(npm test:*)", "Bash(npm run build:*)", "Bash(git status)", "Bash(git diff:*)"]
+    allowedTools:
+      - Read
+      - Edit
+      - Write
+      - Bash(npm test:*)
+      - Bash(npm run build:*)
+      - Bash(git status)
+      - Bash(git diff:*)
   dev-fe:
     cli: claude
     reviewer: codex
-    allowedTools: [Read, Edit, Write, "Bash(npm test:*)", "Bash(npm run build:*)", "Bash(git status)", "Bash(git diff:*)"]
+    allowedTools:
+      - Read
+      - Edit
+      - Write
+      - Bash(npm test:*)
+      - Bash(npm run build:*)
+      - Bash(git status)
+      - Bash(git diff:*)
   qa:
     cli: cursor
-    reviewer: claude
-    allowedTools: [Read, Grep, Glob, "Bash(npm test:*)"]
-  devops:
-    cli: agy
     reviewer: codex
-    allowedTools: [Read, Edit, Write, "Bash(docker compose:*)"]
+    allowedTools:
+      - Read
+      - Grep
+      - Glob
+      - Bash(npm test:*)
+  devops:
+    cli: codex
+    reviewer: claude
+    allowedTools:
+      - Read
+      - Edit
+      - Write
+      - Bash(docker compose:*)

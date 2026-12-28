@@ -56,7 +56,10 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
   const sel = tasks.find((t) => t.uid === selId) ?? tasks[0]!;
 
   const update = (uid: string, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [uid]: { ...d[uid], ...patch } }));
-  const setCriteria = (criteria: string[]) => update(sel.uid, { criteria });
+  // Criteria are plain strings, so each row's key is kept beside them; without a matching list the index is the key.
+  const [savedKeys, setSavedKeys] = useState<Record<string, number[]>>({});
+  const keys = savedKeys[sel.uid]?.length === sel.criteria.length ? savedKeys[sel.uid]! : sel.criteria.map((_, i) => i);
+  const setCriteria = (criteria: string[], nextKeys = keys) => { update(sel.uid, { criteria }); setSavedKeys((k) => ({ ...k, [sel.uid]: nextKeys })); };
   const save = async () => {
     for (const [uid, draft] of Object.entries(drafts)) {
       await api.editTask(project.id, uid, toRequest(draft));
@@ -182,12 +185,12 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
               <ul className="flex flex-col gap-2">
                 <AnimatePresence initial={false}>
                   {sel.criteria.map((c, i) => (
-                    <motion.li key={i} layout initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={spring}
+                    <motion.li key={keys[i]} layout initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={spring}
                       className="flex items-center gap-2">
                       <span className="w-5 font-semibold text-ink-2">{i + 1}</span>
                       <Input aria-label={`Tiêu chí ${i + 1}`} value={c} onChange={(e) => setCriteria(sel.criteria.map((x, j) => (j === i ? e.target.value : x)))} className="h-10 flex-1 text-[14px]" />
                       <Button type="button" variant="outline" size="icon" aria-label={`Xoá tiêu chí ${i + 1}`} className="size-10 rounded-xl"
-                        onClick={() => setCriteria(sel.criteria.filter((_, j) => j !== i))}>
+                        onClick={() => setCriteria(sel.criteria.filter((_, j) => j !== i), keys.filter((_, j) => j !== i))}>
                         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M3 3l8 8M11 3l-8 8" /></svg>
                       </Button>
                     </motion.li>
@@ -195,7 +198,7 @@ function PlanReview({ project, queues, roles }: { project: Project; queues: Stat
                 </AnimatePresence>
               </ul>
               <Button type="button" variant="ghost" className="h-10 self-start rounded-xl border border-dashed border-ink/25 px-3 text-ink-2"
-                onClick={() => setCriteria([...sel.criteria, ""])}>Thêm tiêu chí</Button>
+                onClick={() => setCriteria([...sel.criteria, ""], [...keys, Math.max(-1, ...keys) + 1])}>Thêm tiêu chí</Button>
             </div>
             <div className="flex max-w-[200px] flex-col gap-1.5"><Label htmlFor="pr-att" className="text-[14px] font-semibold">Số lần thử tối đa</Label>
               <Input id="pr-att" type="number" min={1} max={100} value={sel.maxAttempts} onChange={(e) => update(sel.uid, { maxAttempts: Math.max(1, Math.trunc(Number(e.target.value)) || 1) })} className="h-10 rounded-xl" /></div>

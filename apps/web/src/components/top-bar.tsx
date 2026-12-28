@@ -56,7 +56,7 @@ function Palette({ projects }: { projects: Project[] }) {
           <Dialog.Title className="sr-only">Tìm kiếm</Dialog.Title>
           <div className="flex items-center gap-2.5 border-b px-4">
             <Search aria-hidden className="size-5 text-ink-2" />
-            <input autoFocus role="combobox" aria-expanded aria-controls="palette-hits" aria-activedescendant={hits[at] && `hit-${at}`} aria-label="Tìm màn hình, dự án hoặc task" placeholder="Tìm màn hình, dự án hoặc task"
+            <input role="combobox" aria-expanded aria-controls="palette-hits" aria-activedescendant={hits[at] && `hit-${at}`} aria-label="Tìm màn hình, dự án hoặc task" placeholder="Tìm màn hình, dự án hoặc task"
               value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") { e.preventDefault(); go(hits[at]?.href); }
@@ -64,15 +64,15 @@ function Palette({ projects }: { projects: Project[] }) {
               }}
               className="h-14 min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-ink-2" />
           </div>
-          <ul id="palette-hits" role="listbox" aria-label="Kết quả" className="max-h-[380px] overflow-y-auto p-2">
+          <div id="palette-hits" role="listbox" aria-label="Kết quả" className="max-h-[380px] overflow-y-auto p-2">
             {hits.map((h, i) => (
-              <li key={h.href + h.label} id={`hit-${i}`} role="option" aria-selected={i === at} onMouseEnter={() => setAt(i)} onClick={() => go(h.href)}
-                className={cn("flex h-[42px] cursor-pointer items-center gap-3 rounded-lg px-2.5", i === at && "bg-fill")}>
+              <button key={h.href + h.label} type="button" id={`hit-${i}`} role="option" aria-selected={i === at} tabIndex={-1} onMouseEnter={() => setAt(i)} onClick={() => go(h.href)}
+                className={cn("flex h-[42px] w-full cursor-pointer items-center gap-3 rounded-lg px-2.5 text-left", i === at && "bg-fill")}>
                 <span className="min-w-0 flex-1 truncate">{h.label}</span><span className="max-w-[45%] truncate text-[12px] text-ink-2">{h.kind}</span>
-              </li>
+              </button>
             ))}
-            {!hits.length && <li className="py-8 text-center text-ink-2">Không có kết quả cho “{query}”.</li>}
-          </ul>
+            {!hits.length && <p className="py-8 text-center text-ink-2">Không có kết quả cho “{query}”.</p>}
+          </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
