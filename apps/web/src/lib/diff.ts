@@ -22,7 +22,7 @@ export function splitRows(lines: DiffLine[]): DiffRow[] {
   const rows: DiffRow[] = [];
   let removed: DiffLine[] = [], added: DiffLine[] = [];
   const flush = () => {
-    for (let i = 0; i < Math.max(removed.length, added.length); i++) rows.push({ left: removed[i], right: added[i] });
+    for (let i = 0; i < Math.max(removed.length, added.length); i++) { rows.push({ left: removed[i], right: added[i] }); }
     removed = []; added = [];
   };
   for (const line of lines) {

@@ -25,8 +25,8 @@ const STEPS = [
 ] as const;
 
 const MODES = [
-  { id: "existing", label: "Dùng repo có sẵn", hint: "Lead đọc code hiện có trước khi lập plan", path: "Đường dẫn repo", placeholder: "D:\\Code\\cua-hang-sach" },
-  { id: "new", label: "Tạo repo mới", hint: "git init trong thư mục trống", path: "Tạo tại", placeholder: "D:\\Code\\du-an-moi" },
+  { id: "existing", label: "Dùng repo có sẵn", hint: "Lead đọc code hiện có trước khi lập plan", path: "Đường dẫn repo", placeholder: String.raw`D:\Code\cua-hang-sach` },
+  { id: "new", label: "Tạo repo mới", hint: "git init trong thư mục trống", path: "Tạo tại", placeholder: String.raw`D:\Code\du-an-moi` },
 ] as const;
 
 /** A row of selectable cards; the accent outline slides to the chosen card. */
