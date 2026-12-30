@@ -142,7 +142,7 @@ it("rejects cyclic plans and serializes double approval after a revised draft", 
   await error(await call(path + "/plan/ask-lead", "POST"), 409, "CONFLICT");
   await submit(path, [task("a"), task("b", ["a"])]);
   const responses = await Promise.all([call(path + "/plan/approve", "POST"), call(path + "/plan/approve", "POST")]);
-  expect(responses.map(res => res.status).sort()).toEqual([200, 409]);
+  expect(responses.map(res => res.status).sort((a, b) => a - b)).toEqual([200, 409]);
   for (const res of responses) {
     if (res.ok) expect(ProjectSummary.parse(await res.json()).counts).toMatchObject({ ready: 1, blocked: 1 });
     else await error(res, 409, "CONFLICT");
